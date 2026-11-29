@@ -1,0 +1,5 @@
+# Static game in public/, one serverless function for the leaderboard.
+# No build step: the page is published exactly as it is.
+[build]
+  publish = "public"
+  functions = "netlify/functions"
