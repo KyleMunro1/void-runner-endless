@@ -1453,7 +1453,7 @@ function bulletDmg(){return DMG*upDmg;}
 function pct(m){return Math.round((m-1)*100);}
 
 /* ================= waves ================= */
-var VERSION='V2.123';
+var VERSION='V2.124';
 var MAXWAVE=100;
 /* Difficulty is carried by HP, speed, concurrency and spawn rate rather than
    by ever-longer waves, so a late wave is savage but still finishes. */
@@ -4862,10 +4862,12 @@ function inRect(r,x,y){return x>=r.x&&x<=r.x+r.w&&y>=r.y&&y<=r.y+r.h;}
    One finger flies the ship. Put it down anywhere on the screen - anywhere
    that is not a button - and a stick appears under it; slide it and the ship
    flies that way, at full thrust, as the keys do, in whatever direction the
-   finger is from where it went down rather than just eight. Slide past the
-   rim and the base follows the finger, so it never has to come back to where
-   it started to change course. Lift it and the stick goes and the ship
-   coasts. Only fingers: the mouse is for the buttons and the keys fly. */
+   finger is from where it went down rather than just eight. The centre stays
+   exactly where the finger first landed for as long as it is held - slide
+   past the rim and the knob stops at the rim while the direction keeps
+   following the finger. A new centre takes lifting and putting it down
+   again. Lift it and the stick goes and the ship coasts. Only fingers: the
+   mouse is for the buttons and the keys fly. */
 var STICK_R=26,STICK_DEAD=5;
 var stick={on:false,id:null,bx:0,by:0,kx:0,ky:0};
 function gxy(t){
@@ -4885,10 +4887,8 @@ function stickStart(e){
 }
 function stickMove(e){
   var t=stickTouch(e.touches);if(!t)return;
-  var p=gxy(t),dx,dy,d;
-  stick.kx=p[0];stick.ky=p[1];
-  dx=stick.kx-stick.bx;dy=stick.ky-stick.by;d=Math.hypot(dx,dy);
-  if(d>STICK_R){stick.bx=stick.kx-dx/d*STICK_R;stick.by=stick.ky-dy/d*STICK_R;}
+  var p=gxy(t);
+  stick.kx=p[0];stick.ky=p[1];      /* the centre, bx/by, never moves */
 }
 function stickEnd(e){
   if(!stick.on)return;
@@ -4927,8 +4927,11 @@ function drawStick(){
   ctx.globalAlpha=a*0.12;
   ctx.drawImage(STICK_KNOB,0,0,19,19,Math.round(stick.bx)-STICK_R+3,Math.round(stick.by)-STICK_R+3,
                 STICK_R*2-5,STICK_R*2-5);
+  /* the knob is held to the rim however far the finger goes */
+  var dx=stick.kx-stick.bx,dy=stick.ky-stick.by,d=Math.hypot(dx,dy),
+      k=d>STICK_R?STICK_R/d:1;
   ctx.globalAlpha=a*0.7;
-  ctx.drawImage(STICK_KNOB,Math.round(stick.kx)-9,Math.round(stick.ky)-9);
+  ctx.drawImage(STICK_KNOB,Math.round(stick.bx+dx*k)-9,Math.round(stick.by+dy*k)-9);
   ctx.globalAlpha=a;
 }
 function down(e){
