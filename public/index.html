@@ -237,6 +237,7 @@ function fit(){
      fullscreen. Not while typing: the keyboard is not a new window shape. */
   if(!typing){var nw=wFor(avW,avH);if(nw!==W)applyW(nw);}
   var s=Math.min(avW/W,avH/H);
+  viewS=s;mmLayout();                         /* phone or not decides the minimap */
   var si=Math.floor(s);
   if(si>=1&&si/s>=0.97)s=si;                 /* crisp only when it is nearly free */
   /* The box is the canvas's own size and is SCALED to fit. s is CSS pixels
@@ -264,7 +265,7 @@ function applyW(nw){
   LB_X=W-LB_PAD-LB_W;MENU_CX=Math.round(W/2);
   MENU_GAP=LB_X-(MENU_CX+Math.round(MENU_W/2));
   HEART_RIGHT=FR-33;HEART_X=HEART_RIGHT-HEART_W;
-  GEAR.x=W-LB_PAD-30;CHARTB.x=W-LB_PAD-64;FSB.x=W-LB_PAD-98;
+  GEAR.x=W-LB_PAD-30;mmLayout();FSB.x=W-LB_PAD-98;
   for(i=0;i<stars.length;i++)stars[i].x=stars[i].x*W/ow;
   /* resizing the canvas clears it and its drawing state with it */
   cv.width=W*SS;cv.height=H*SS;ctx.setTransform(SS,0,0,SS,0,0);
@@ -1453,7 +1454,7 @@ function bulletDmg(){return DMG*upDmg;}
 function pct(m){return Math.round((m-1)*100);}
 
 /* ================= waves ================= */
-var VERSION='V2.124';
+var VERSION='V2.138';
 var MAXWAVE=100;
 /* Difficulty is carried by HP, speed, concurrency and spawn rate rather than
    by ever-longer waves, so a late wave is savage but still finishes. */
@@ -2051,7 +2052,7 @@ var stars=[];
 })();
 
 /* ================= state ================= */
-var MENU=0,PLAY=1,OVER=2,WIN=3,LEVELUP=4,SETTINGS=5,PICK=6,BOARD=7,INFO=8,TUT=9,UNLK=10;
+var MENU=0,PLAY=1,OVER=2,WIN=3,LEVELUP=4,SETTINGS=5,PICK=6,BOARD=7,INFO=8,TUT=9,UNLK=10,SALV=11;
 var state=MENU,infoBack=MENU;   /* HOW TO PLAY returns where it came from */
 var ship,aliens,bullets,rocks,parts,queue,wi,curw,conc,gap,spawnT,mplan,mT,blockT;
 var level,xp,xpNeed,pendLv,choices;
@@ -2125,7 +2126,7 @@ function setShowsRun(){return !fromMenu();}
    background and the page cannot disagree about whether a run is up. */
 function runBehind(){
   return state===PLAY||state===OVER||state===WIN||state===LEVELUP||state===TUT||
-         (state===SETTINGS&&setShowsRun());
+         state===SALV||(state===SETTINGS&&setShowsRun());
 }
 function setRowGap(n){
   /* Paused mid-run, the run's readouts sit between the heading and the
@@ -2243,8 +2244,11 @@ function pageRows(){
    stat guide underneath them - it is reachable from the main menu too, but
    this is the only way in from a paused run. */
 function gpRows(){
-  var r=[['DAMAGE NUMBERS',dmgNumbers?'ON':'OFF'],
-         ['AUTO LEVEL',autoLevel?'ON':'OFF']];
+  /* FULL SCREEN moved here from the run's top bar. Only offered where the
+     browser has full screen at all - an iPhone does not. */
+  var r=fsApi()?[['FULL SCREEN',fsMsgT>0?'BLOCKED':(fsOn()?'ON':'OFF')]]:[];
+  r.push(['DAMAGE NUMBERS',dmgNumbers?'ON':'OFF'],
+         ['AUTO LEVEL',autoLevel?'ON':'OFF']);
   /* CONTROLS, not PREFERRED CONTROLS: the row is 212 wide and the label
      would end at 136 with KEYBOARD PILOTING needing to start at 103 - a
      33px clash. The full words are on the value, which is the half that
@@ -2315,6 +2319,7 @@ function gpActivate(i){
     if(!mouseSteer)ptr.active=false;        /* let go of the ship right away */
     try{localStorage.setItem('vr_msteer',mouseSteer?'1':'0');}catch(e){}}
   else if(lab==='CARD GUIDE'){sfx.open();infoBack=SETTINGS;state=INFO;}
+  else if(lab==='FULL SCREEN')toggleFS();
 }
 /* Dispatched on the row's label, not its position. The list differs between
    the menu and a paused run and has been reordered more than once; an
@@ -2403,9 +2408,20 @@ function isInstall(u){
 /* One card off the deck as it lands on the table: its rarity, and for a
    weapon upgrade, the stat. The ONE place a dealt card is made, so the
    level-up, REFRESH and the practice jump cannot deal it differently. */
+/* A weapon upgrade of rare or better may carry a SECOND upgrade: never the
+   same stat twice, always one that gun can use (so never pierce on the
+   missiles), both at the card's own rarity. Common never does. Only weapon
+   upgrades - not mods, not installs, not salvage. */
+var WUP_DOUBLE=[0,0.25,0.50,0.75];
 function dealOne(u){
   var c={u:u,r:rarityFor(u)};
-  if(u.kind==='wup')c.s=rollWStat(u.wid);
+  if(u.kind==='wup'){
+    c.s=rollWStat(u.wid);
+    if(Math.random()<WUP_DOUBLE[c.r]){
+      var l=wStats(u.wid).filter(function(k){return k!==c.s;});
+      if(l.length)c.s2=l[Math.floor(Math.random()*l.length)];
+    }
+  }
   return c;
 }
 function openLevelUp(){
@@ -2423,9 +2439,15 @@ function openLevelUp(){
   sfx.level();
   lvlLock=LVL_LOCK;luAnim=0;luT=0;
 }
-function grantUpgrade(u,r,k){
+function grantUpgrade(u,r,k,k2){
   upPop(u,r,k);                     /* say what was taken, over the ship */
-  if(u.kind==='wup'){if(hasW(u.wid)&&WUP[k])wupGrant(u.wid,k,r);return;}
+  if(u.kind==='wup'){
+    if(!hasW(u.wid)||!WUP[k])return;
+    wupGrant(u.wid,k,r);
+    /* the second upgrade on a double card: one more stat, not one more level */
+    if(k2&&k2!==k&&WUP[k2]&&wStats(u.wid).indexOf(k2)>=0){upPop(u,r,k2);wupGrant(u.wid,k2,r,true);}
+    return;
+  }
   if(u.kind==='weapon'){
     if(!hasW(u.wid)&&loadW.length<WSLOTS)loadW.push(u.wid);
     if(u.wid==='sniper')wpn.sniper.aim=head;   /* comes up facing forward */
@@ -2437,6 +2459,12 @@ function grantUpgrade(u,r,k){
     if(loadM.length>=MSLOTS)return;
     loadM.push(u.id);
   }
+  statStep(u,r);
+}
+/* What a card does to the ship, apart from fitting anything. Shared by the
+   cards and by salvage, so a salvaged part is the same step on the same
+   number a card would be - it just never takes a mod slot. */
+function statStep(u,r){
   if(u.kind==='mult'){var v=u.vals[r]/100;
     if(u.id==='fire')upFire+=v;else if(u.id==='dmg')upDmg+=v;
     else if(u.id==='xp')upXp+=v;
@@ -2538,7 +2566,7 @@ function applyChoice(i,force){
   /* Still settling: a touch that was already on its way cannot pick a card. */
   if(lvlLock>0&&!force)return false;
   var c=choices[i];
-  grantUpgrade(c.u,c.r,c.s);
+  grantUpgrade(c.u,c.r,c.s,c.s2);
   /* Not while auto levelling: that reads the card for you in no time at all,
      and at high luck it fires often enough that the grace would be permanent. */
   if(!autoLevel){invT=Math.max(invT,LVL_INVULN);lvlInvT=LVL_INVULN;}
@@ -2580,7 +2608,7 @@ function simCard(){
     else if(r===br)tied.push(c);
   }
   c=tied[Math.floor(Math.random()*tied.length)];
-  grantUpgrade(c.u,c.r,c.s);
+  grantUpgrade(c.u,c.r,c.s,c.s2);
 }
 function jumpToWave(n){
   n=Math.max(1,Math.min(MAXWAVE,Math.round(n)));
@@ -2733,6 +2761,7 @@ function reset(){
   uiT=LAUNCH_DUR+UI_FADE-UI_LEAD;
   /* a fresh field for this run, and the cached cells thrown away with it */
   mapSeed=1+Math.floor(Math.random()*1e9);
+  makeWrecks();salvChoices=null;
   fogReset();
   chartHold=false;chartStick=false;
   DFIELD.x0=1;DFIELD.x1=0;DFIELD.y0=1;DFIELD.y1=0;
@@ -2764,7 +2793,8 @@ function reset(){
   level=1;xp=0;xpNeed=xpForLevel(1);pendLv=0;choices=null;
   upFire=1;upDmg=1;upLuck=0;upCrit=0;upCritD=1.1;upXp=1;shield=false;dnums=[];ups=[];
   upCurse=0;upFrame=0;upPierce=0;wstReset();refreshLeft=REFRESH_MAX;
-  stick.on=false;stick.id=null;
+  botEx=null;botExT=-99;botRA=null;botRT=-99;botStk.t=-99;botStk.until=-1;botStk.last=-99;
+  stick.on=false;stick.id=null;wTipPin=null;
   upPick=0;upThrust=0;upHull=1;upField=0;sh=0;shRe=0;
   startWave(0);state=PLAY;MUS.start();testRun=false;probed=false;startedAt=1;confirmAct='';
   autoPlay=false;    /* set again straight after, by the one caller that wants it */
@@ -2846,6 +2876,262 @@ function hash2(ix,iy,salt){
   h=Math.imul(h^(h>>>13),1274126177);
   return ((h^(h>>>16))>>>0)/4294967296;
 }
+/* ================= wrecks =================
+   Ships that did not get away. Their pilots are long gone, but what was
+   bolted to their hulls might still work. Ten to fifteen of them lie about
+   every map - how many is rolled with the map, so some runs are luckier
+   than others - placed from the map's own seed, kept apart from each other
+   and clear of where you start.
+   Fly into the ring round one and you start salvaging it. Eight seconds
+   inside, the same for every wreck, and you get to choose one of three
+   parts. Leave the ring and the salvage holds where it got to; come back
+   and it carries on.
+   A part is a stat step exactly like a card's, always at RARE strength,
+   drawn evenly from every stat there is - the ones you have fitted as mods
+   and the ones you have not, so luck decides whether it is the field you
+   are missing or more of the luck you already have. It never takes a mod
+   slot and never fits a mod: it is a one-off, not something to build on. */
+var WRECK_R=80,WRECK_T=8,WRECK_MIN=10,WRECK_MAX=15,SALV_R=1;
+var wrecks=[],salvChoices=null,salvLock=0,salvAnim=0,salvT=0,salvW=null,salvDone=0;
+function makeWrecks(){
+  wrecks=[];salvDone=0;salvW=null;
+  var n=WRECK_MIN+Math.floor(hash2(3,5,4401)*(WRECK_MAX-WRECK_MIN+1)),
+      gap=1250,k=0,tries=0,x,y,j,ok,lim=MAP_R-420;
+  while(wrecks.length<n&&tries<6000){
+    x=-lim+hash2(k,1,4403)*2*lim;y=-lim+hash2(k,2,4405)*2*lim;k++;tries++;
+    if(Math.hypot(x,y)<850)continue;                  /* not on top of the start */
+    ok=true;
+    for(j=0;j<wrecks.length;j++)if(Math.hypot(x-wrecks[j].x,y-wrecks[j].y)<gap){ok=false;break;}
+    if(!ok){if(tries%500===0)gap*=0.9;continue;}
+    wrecks.push({x:Math.round(x),y:Math.round(y),id:wrecks.length,prog:0,done:false,seen:false,
+                 spr:null,icon:null,bits:null});
+  }
+}
+function nearWreck(x,y){
+  for(var i=0;i<wrecks.length;i++)
+    if(Math.abs(x-wrecks[i].x)<WRECK_R+46&&Math.abs(y-wrecks[i].y)<WRECK_R+46&&
+       Math.hypot(x-wrecks[i].x,y-wrecks[i].y)<WRECK_R+46)return true;
+  return false;
+}
+/* Greyed and darkened toward scorched steel, a little differently per pixel
+   so the hull reads as weathered rather than repainted. */
+function wreckTint(hex,n){
+  var v=parseInt(hex.slice(1),16),r=(v>>16)&255,g=(v>>8)&255,b=v&255,
+      l=0.3*r+0.59*g+0.11*b,k=0.5+n*0.16,m=0.62;
+  r=(r*(1-m)+l*m)*k;g=(g*(1-m)+l*m)*k;b=(b*(1-m)+l*m+8)*k;
+  return 'rgb('+Math.round(r)+','+Math.round(g)+','+Math.round(b)+')';
+}
+/* Someone else's ship: the same hull you fly, in one of the other colours,
+   burnt, cracked through and knocked out of true, lying at whatever angle
+   it came to rest. Built once per wreck, the first time it is drawn. */
+function wreckSprite(w){
+  if(w.spr)return w.spr;
+  var th=SHIP_THEMES.filter(function(t){return !t.only;}),
+      T=th[Math.floor(hash2(w.id,8,4409)*th.length)],
+      rows=SHIP,h=rows.length,wd=rows[0].length,
+      c=document.createElement('canvas'),g,x,y,ch,col,dl,sx,sy,
+      a=hash2(w.id,9,4411)*Math.PI,cx=4+hash2(w.id,10,4413)*7,cy=3+hash2(w.id,11,4415)*7,
+      nx=-Math.sin(a),ny=Math.cos(a);
+  c.width=wd*2+2;c.height=h*2+2;g=c.getContext('2d');
+  for(y=0;y<h;y++)for(x=0;x<wd;x++){
+    ch=rows[y].charAt(x);
+    if(ch==='.'||ch==='E'||ch==='F')continue;      /* the engine is long cold */
+    dl=(x-cx)*nx+(y-cy)*ny;
+    if(Math.abs(dl)<0.75)continue;                 /* cracked clean through */
+    col=T[ch]||PAL[ch];if(!col)continue;
+    col=wreckTint(col,hash2(x+w.id*31,y,4417));
+    if(hash2(x+w.id*17,y,4419)<0.11)col='#15181e';  /* scorched */
+    sx=x*2+(dl>0?2:0);sy=y*2+(dl>0?1:0);            /* the far half sits askew */
+    g.fillStyle=col;g.fillRect(sx,sy,2,2);
+  }
+  w.icon=c;
+  var P=rotorMake(c,false);
+  w.spr=rotorFrame(P,Math.floor(hash2(w.id,12,4421)*ROT_N));
+  /* bits of it scattered round about */
+  w.bits=[];
+  for(var k=0;k<9;k++){
+    var an=hash2(w.id,20+k,4423)*Math.PI*2,rr=20+hash2(w.id,30+k,4425)*26;
+    w.bits.push({x:Math.round(Math.cos(an)*rr),y:Math.round(Math.sin(an)*rr),
+                 s:1+Math.floor(hash2(w.id,40+k,4427)*2),
+                 c:wreckTint(T.A||'#8fe9ff',hash2(w.id,50+k,4429))});
+  }
+  return w.spr;
+}
+function fogAt(x,y){
+  var ix=Math.floor((x+MAP_R)/FOG_CELL),iy=Math.floor((y+MAP_R)/FOG_CELL);
+  if(ix<0||iy<0||ix>=FOG_N||iy>=FOG_N)return 0;
+  return FOG[iy*FOG_N+ix];
+}
+/* Once a turn: which wreck the ship is inside, if any, and its progress.
+   A wreck counts as found - and goes on the chart - once the part of the
+   map it lies in has been uncovered. */
+function updateWrecks(dt){
+  var i,w,inside=null;
+  for(i=0;i<wrecks.length;i++){w=wrecks[i];
+    if(!w.seen&&fogAt(w.x,w.y)>=100)w.seen=true;
+    if(!w.done&&!inside&&Math.hypot(ship.x-w.x,ship.y-w.y)<=WRECK_R)inside=w;}
+  salvW=inside;
+  if(!inside||respawnT>0)return;
+  inside.prog=Math.min(WRECK_T,inside.prog+dt);
+  if(inside.prog>=WRECK_T){inside.done=true;salvDone++;salvW=null;openSalvage();}
+}
+/* Three parts, drawn evenly from every stat that a step could still raise,
+   no repeats - the same rule the deck uses, without the slots. */
+function salvPool(){
+  return UPGRADES.filter(function(u){return !u.off&&u.kind!=='once'&&!modMaxed(u.id);});
+}
+function openSalvage(){
+  salvChoices=shuffle(salvPool()).slice(0,3).map(function(u){return {u:u,r:SALV_R};});
+  state=SALV;salvLock=LVL_LOCK;salvAnim=0;salvT=0;sfx.level();
+  burst(ship.x,ship.y,18,'#c9d1db',1.6);
+  /* the bot takes whatever it has least of */
+  if(autoPlay)applySalvage(botSalvPick(salvChoices),true);
+}
+function salvValue(u){return u.vals[SALV_R];}
+/* What a part does. The force field and the frame are the two that start
+   at nothing: a part fits them at their base and adds its step on top, so
+   a salvaged field is a field a little better than a fitted one. */
+function salvageGrant(u){
+  var v=salvValue(u);
+  ups.push({s:'SALVAGED '+u.name+' ',p:'+'+v+upUnit(u.id),col:upColour(u.id),
+            r:-1,life:UP_LIFE,max:UP_LIFE});
+  if(ups.length>10)ups.shift();
+  if(u.id==='field'){upField=(upField>0?upField:1)+v/100;sh=shMax();return;}
+  if(u.id==='frame'){upFrame=(upFrame>0?upFrame:1)+v/100;return;}
+  statStep(u,SALV_R);
+}
+function applySalvage(i,force){
+  if(state!==SALV||!salvChoices||!salvChoices[i])return false;
+  if(salvLock>0&&!force)return false;
+  salvageGrant(salvChoices[i].u);
+  salvChoices=null;
+  invT=Math.max(invT,LVL_INVULN);lvlInvT=LVL_INVULN;
+  state=PLAY;sfx.pick();
+  if(pendLv>0)openLevelUp();
+  return true;
+}
+/* the part's own line: where the stat is now and where this takes it */
+function salvDetail(u){
+  var v=salvValue(u);
+  if(u.id==='field')return shMax()+' → '+Math.round(FIELD_BASE*((upField>0?upField:1)+v/100))+'  FP';
+  if(u.id==='frame')return Math.round(thornDmg())+' → '+
+    Math.round(FRAME_BASE*((upFrame>0?upFrame:1)+v/100)*upDmg)+' DMG';
+  return cardDetail({u:u,r:SALV_R});
+}
+/* In the world: the scattered bits, the hull, and the ring you fly into,
+   which lights up as the salvage fills it. A finished wreck is just a wreck. */
+var SALV_STEEL={hi:'#c9d1db',lt:'#8a93a0',mid:'#4a515c',body:'#353b45',dk:'#22262e',pit:'#15181e',txt:'#e8eef5'};
+function drawWrecks(){
+  var i,w,k,sp,n,f,an,inside,S=SALV_STEEL,a0=ctx.globalAlpha;
+  for(i=0;i<wrecks.length;i++){w=wrecks[i];
+    if(Math.abs(w.x-cam.x)>W/2+WRECK_R+10||Math.abs(w.y-cam.y)>H/2+WRECK_R+10)continue;
+    sp=wreckSprite(w);
+    ctx.globalAlpha=a0*(w.done?0.5:1);
+    for(k=0;k<w.bits.length;k++){var b=w.bits[k];
+      ctx.fillStyle=b.c;ctx.fillRect(w.x+b.x,w.y+b.y,b.s,b.s);}
+    ctx.drawImage(sp,w.x-Math.floor(sp.width/2),w.y-Math.floor(sp.height/2));
+    ctx.globalAlpha=a0;
+    if(w.done)continue;
+    inside=(salvW===w);
+    /* the ring: a dot every seven pixels round it, the salvaged share of
+       them bright */
+    n=Math.round(Math.PI*2*WRECK_R/7);f=w.prog/WRECK_T;
+    for(k=0;k<n;k++){
+      an=-Math.PI/2+k/n*Math.PI*2;
+      var lit=k<Math.floor(f*n);
+      ctx.fillStyle=lit?S.txt:(inside?S.lt:S.mid);
+      ctx.globalAlpha=a0*(lit?1:(inside?0.9:0.55));
+      ctx.fillRect(Math.round(w.x+Math.cos(an)*WRECK_R),Math.round(w.y+Math.sin(an)*WRECK_R),lit?2:1,lit?2:1);
+    }
+    ctx.globalAlpha=a0;
+    /* the bar over it, and what is happening */
+    var bw=56,bx=w.x-bw/2,by=w.y-30,lab;
+    if(inside||w.prog>0){
+      ctx.fillStyle=S.pit;ctx.fillRect(bx-1,by-1,bw+2,6);
+      ctx.fillStyle=S.dk;ctx.fillRect(bx,by,bw,4);
+      ctx.fillStyle=S.hi;ctx.fillRect(bx,by,Math.round(bw*f),4);
+      lab=inside?'SALVAGING':'SALVAGE '+Math.floor(f*100)+'%';
+      txt(lab,w.x,by-10,inside?S.txt:S.lt,true);
+    }else{
+      ctx.globalAlpha=a0*0.6;txt('WRECK',w.x,by-6,S.lt,true);ctx.globalAlpha=a0;
+    }
+  }
+  ctx.globalAlpha=a0;
+}
+/* ---- the salvage screen ----
+   The same three places on the screen the cards use, so the build columns
+   either side line up the same - but not cards. Three torn-off pieces of
+   hull: grey metal with ragged edges, rivets and scorching, the stat on
+   each in its own colour and what it adds in plain steel rather than a
+   rarity's colour, because a part is not a rarity. */
+function plateN(i,y,s){
+  var h=(Math.imul(i+1,73856093)^Math.imul(y+7,19349663)^Math.imul(s+3,83492791))>>>0;
+  h=Math.imul(h^(h>>>13),1274126177)>>>0;
+  return ((h^(h>>>16))>>>0)/4294967296;
+}
+function drawSalvPlate(rc0,c,i,ce){
+  var S=SALV_STEEL,rc={x:rc0.x,y:rc0.y+Math.round((1-ce)*16),w:rc0.w,h:rc0.h},
+      y,li,ri,x0,x1,k,cut=6+Math.floor(plateN(i,0,9)*6),corner=Math.floor(plateN(i,1,9)*4);
+  var a0=ctx.globalAlpha;ctx.globalAlpha=a0*ce;
+  for(y=0;y<rc.h;y++){
+    /* ragged both sides, with the odd deeper bite, and one corner gone */
+    li=Math.floor(plateN(i,y,1)*2)+(plateN(i,y>>2,2)<0.2?3:0);
+    ri=Math.floor(plateN(i,y,3)*2)+(plateN(i,y>>2,4)<0.24?4:0);
+    if(corner===0&&y<cut)li+=cut-y;
+    if(corner===1&&y<cut)ri+=cut-y;
+    if(corner===2&&y>rc.h-1-cut)li+=y-(rc.h-1-cut);
+    if(corner===3&&y>rc.h-1-cut)ri+=y-(rc.h-1-cut);
+    x0=rc.x+li;x1=rc.x+rc.w-ri;
+    ctx.fillStyle=y===0?S.hi:(y===rc.h-1?S.pit:(y<3?S.mid:S.body));
+    ctx.fillRect(x0,rc.y+y,x1-x0,1);
+    ctx.fillStyle=S.lt;ctx.fillRect(x0,rc.y+y,1,1);
+    ctx.fillStyle=S.pit;ctx.fillRect(x1-1,rc.y+y,1,1);
+  }
+  /* a seam across the plate, below the writing */
+  ctx.fillStyle=S.dk;ctx.fillRect(rc.x+10,rc.y+rc.h-9,rc.w-20,1);
+  /* rivets */
+  var rv=[[10,5],[rc.w-12,5],[10,rc.h-6],[rc.w-12,rc.h-6],[Math.round(rc.w/2),rc.h-6]];
+  for(k=0;k<rv.length;k++){
+    ctx.fillStyle=S.hi;ctx.fillRect(rc.x+rv[k][0],rc.y+rv[k][1],2,2);
+    ctx.fillStyle=S.pit;ctx.fillRect(rc.x+rv[k][0]+1,rc.y+rv[k][1]+2,2,1);
+  }
+  /* scorching and scratches, away from the words */
+  for(k=0;k<14;k++){
+    ctx.fillStyle=S.dk;
+    ctx.fillRect(rc.x+Math.round(rc.w*0.62+plateN(i,k,5)*rc.w*0.3),
+                 rc.y+Math.round(rc.h*0.55+plateN(i,k,6)*rc.h*0.3),2,1);
+  }
+  for(k=0;k<7;k++){
+    ctx.fillStyle=S.mid;
+    ctx.fillRect(rc.x+Math.round(rc.w*0.70+plateN(i,2,7)*rc.w*0.15)+k,
+                 rc.y+Math.round(rc.h*0.30+plateN(i,3,7)*rc.h*0.2)+(k>>1),1,1);
+  }
+  /* the writing: what it is, what it adds, where it takes you */
+  var u=c.u,col=upColour(u.id),v='+'+salvValue(u)+upUnit(u.id);
+  txt(u.name,rc.x+15,rc.y+10,col);
+  txt(v,rc.x+rc.w-32,rc.y+10,S.txt,true);
+  ctx.fillStyle=col;ctx.fillRect(rc.x+15,rc.y+21,6,2);
+  txt(salvDetail(u),rc.x+15,rc.y+30,S.hi);
+  ctx.globalAlpha=a0;
+}
+function drawSalvage(){
+  var e=Math.min(1,salvAnim/LU_ANIM);e=1-Math.pow(1-e,3);
+  ctx.fillStyle='rgba(5,4,12,'+(0.86*e).toFixed(3)+')';
+  ctx.fillRect(0,0,W,H);
+  drawRunHud();
+  var ys=luStack().ys,hoff=Math.round((1-e)*7);
+  ctx.globalAlpha=e;
+  txtBig('SALVAGE',W/2,ys[0]+hoff,SALV_STEEL.hi,2);
+  ctx.fillStyle=SALV_STEEL.lt;ctx.fillRect(W/2-46,ys[0]+18+hoff,92,2);
+  txtBig('CHOOSE ONE PART',W/2,ys[1]+hoff,SALV_STEEL.lt,2);
+  ctx.globalAlpha=1;
+  if(!salvChoices)return;
+  for(var i=0;i<salvChoices.length;i++){
+    var d=Math.min(1,Math.max(0,(salvAnim-i*0.035)/Math.max(0.05,LU_ANIM-i*0.035)));
+    drawSalvPlate(cardRect(i),salvChoices[i],i,1-Math.pow(1-d,3));
+  }
+  ctx.globalAlpha=1;
+}
 /* ================= the chart =================
    The map is not given to you. It is drawn as you fly: everything inside
    FOG_R of the ship is recorded, so the chart fills in behind you in a
@@ -2862,9 +3148,15 @@ var FOG_R=600;                          /* how far the ship records      */
 var FOG=new Uint8Array(FOG_N*FOG_N);
 var FOG_D=null;        /* debris density per cell, rebuilt each run       */
 var fogSeen=0,fogCX=1e9,fogCY=1e9,fogDirty=true,FOGC=null,FOGX=null;
+/* the chart's debris layer: dots for everything in the ground you have
+   uncovered, laid down once per cell, and the debris read per field cell so
+   neighbouring chart cells do not each generate it again */
+var CHD=null,CHDX=null,chDone=null,chDeb={},chDirty=true;
 function fogReset(){
   FOG=new Uint8Array(FOG_N*FOG_N);
   FOG_D=null;fogSeen=0;fogCX=1e9;fogCY=1e9;fogDirty=true;
+  chDone=new Uint8Array(FOG_N*FOG_N);chDeb={};chDirty=true;
+  if(CHDX)CHDX.clearRect(0,0,CHART_S,CHART_S);
 }
 /* Called every frame, but it only does the sweep when the ship has crossed
    into a new cell - at 100m a cell that is a few times a second at most,
@@ -2885,7 +3177,7 @@ function revealFog(){
     if(d>FOG_R)continue;
     v=(d<=inner)?255:Math.round(255-(d-inner)/band*186);
     i=iy*FOG_N+ix;
-    if(v>FOG[i]){if(!FOG[i])fogSeen++;FOG[i]=v;fogDirty=true;}
+    if(v>FOG[i]){if(!FOG[i])fogSeen++;FOG[i]=v;fogDirty=true;chDirty=true;}
   }
 }
 function fogPct(){return fogSeen/(FOG_N*FOG_N)*100;}
@@ -2991,6 +3283,7 @@ function debrisIn(ix,iy,out){
     /* a cell can straddle the wall, so the piece is checked too, with room
        for the widest hulk so nothing pokes through from the far side */
     if(!inMap(px,py,34))continue;
+    if(nearWreck(px,py))continue;         /* a wreck's zone is kept clear */
     out.push(makeDebris(ix,iy,k,px,py));
   }
 }
@@ -3149,6 +3442,13 @@ function fogDens(){
   }
   return FOG_D;
 }
+/* The chart is the map itself, drawn small: 3 chart pixels to a 100 m
+   cell. Where you have been is open space, a shade lighter than the
+   unknown, softening off at the edge of what you saw; the debris you flew
+   past is on it as dots where it really lies; wrecks and bosses go on top.
+   It used to colour the ground by how thick the debris was - a summary of
+   the place rather than the place. */
+var CH_SEEN='#161c36';
 function fogCanvas(){
   if(!FOGC){
     FOGC=document.createElement('canvas');
@@ -3156,16 +3456,51 @@ function fogCanvas(){
     fogDirty=true;
   }
   if(!fogDirty)return FOGC;
-  var L=fogLut(),D=fogDens(),ix,iy,i,v;
+  var ix,iy,i,v;
   FOGX.clearRect(0,0,FOG_N,FOG_N);
+  FOGX.fillStyle=CH_SEEN;
   for(iy=0;iy<FOG_N;iy++)for(ix=0;ix<FOG_N;ix++){
     i=iy*FOG_N+ix;v=FOG[i];
     if(!v)continue;
-    FOGX.fillStyle=L[(v>220?0:v>160?1:v>100?2:3)*3+D[i]];
-    FOGX.fillRect(ix,iy,1,1);
+    FOGX.globalAlpha=v/255;FOGX.fillRect(ix,iy,1,1);
   }
+  FOGX.globalAlpha=1;
   fogDirty=false;
   return FOGC;
+}
+/* A cell's debris goes on once you have seen it properly - not at the
+   faint rim, where it would pop in and out of being "seen" - and stays. */
+var CH_DOT_AT=140;
+function chartDots(){
+  if(!CHD){CHD=document.createElement('canvas');CHD.width=CHART_S;CHD.height=CHART_S;
+           CHDX=CHD.getContext('2d');chDirty=true;}
+  if(!chDone)chDone=new Uint8Array(FOG_N*FOG_N);
+  if(!chDirty)return CHD;
+  for(var i=0;i<FOG.length;i++)
+    if(FOG[i]>=CH_DOT_AT&&!chDone[i]){chDone[i]=1;chartCell(i%FOG_N,Math.floor(i/FOG_N));}
+  chDirty=false;
+  return CHD;
+}
+/* One 100 m cell's worth of debris onto the chart: every piece whose centre
+   lies in it, as a dot - two pixels for the hulks, one for the rest, dust
+   faint. In the debris's own purples, lifted so a dot shows on the dark. */
+function chartCell(ix,iy){
+  var x0=-MAP_R+ix*FOG_CELL,y0=-MAP_R+iy*FOG_CELL,S=CHART_S/(MAP_R*2),a,b,key,l,k,j,o,p,sz;
+  for(b=Math.floor(y0/DCELL);b<=Math.floor((y0+FOG_CELL-1)/DCELL);b++)
+    for(a=Math.floor(x0/DCELL);a<=Math.floor((x0+FOG_CELL-1)/DCELL);a++){
+      key=a+','+b;l=chDeb[key];
+      if(!l){l=[];debrisIn(a,b,l);chDeb[key]=l;}
+      for(k=0;k<l.length;k++){o=l[k];
+        for(j=0;j<o.parts.length;j++){p=o.parts[j];
+          if(p.x<x0||p.x>=x0+FOG_CELL||p.y<y0||p.y>=y0+FOG_CELL)continue;
+          sz=p.r>=14?2:1;
+          CHDX.globalAlpha=o.solid?1:0.5;
+          CHDX.fillStyle=o.solid?(o.warm?'#8073c4':'#6a5fae'):'#4a4380';
+          CHDX.fillRect(Math.floor((p.x+MAP_R)*S),Math.floor((p.y+MAP_R)*S),sz,sz);
+        }
+      }
+    }
+  CHDX.globalAlpha=1;
 }
 /* ================= the chart, held up =================
    Held, not entered. Tab shows it and letting go puts it away, and the run
@@ -3204,8 +3539,11 @@ function drawChartPanel(){
   ctx.fillStyle='rgba(6,6,14,0.92)';
   ctx.fillRect(R.x-4,R.y-4,R.w+8,R.h+18);
   ctx.fillStyle='#090a13';ctx.fillRect(R.x,R.y,R.w,R.h);
-  ctx.imageSmoothingEnabled=false;
+  /* the ground softened, so what you saw has a round edge, not steps */
+  ctx.imageSmoothingEnabled=true;
   ctx.drawImage(fogCanvas(),R.x,R.y,R.w,R.h);
+  ctx.imageSmoothingEnabled=false;
+  ctx.drawImage(chartDots(),R.x,R.y,R.w,R.h);
   ctx.imageSmoothingEnabled=sm;
   ctx.fillStyle=WALL_COL;
   ctx.fillRect(R.x-1,R.y-1,R.w+2,1);ctx.fillRect(R.x-1,R.y+R.h,R.w+2,1);
@@ -3217,26 +3555,29 @@ function drawChartPanel(){
   /* every boss alive, wherever it is: outrun, it is still out there */
   for(i=0;i<aliens.length;i++){
     a=aliens[i];if(!a.t.boss)continue;
-    var bm=markAt(R,a.x,a.y,13);px=bm.x;py=bm.y;
-    ctx.globalAlpha=0.35+0.3*Math.sin(gameT*4);
-    ctx.fillStyle=a.t.col;
-    ctx.fillRect(Math.round(px)-6,Math.round(py)-6,13,13);
+    var bm=markAt(R,a.x,a.y,11);
+    markSpr(a.t.spr,bm.x,bm.y,11);
+  }
+  /* every wreck you have found: steel while it is still to salvage, dim
+     once it is done */
+  for(i=0;i<wrecks.length;i++){var wk=wrecks[i];if(!wk.seen)continue;
+    wreckSprite(wk);
+    var wm=markAt(R,wk.x,wk.y,11);
+    ctx.globalAlpha=wk.done?0.4:1;     /* salvaged ones fade back */
+    markSpr(wk.icon,wm.x,wm.y,11);
     ctx.globalAlpha=1;
-    markSpr(a.t.spr,px,py,11);
   }
   /* and your ship, the real hull at the heading it is flying */
-  var sm2=markAt(R,ship.x,ship.y,11);px=sm2.x;py=sm2.y;
-  ctx.fillStyle='rgba(8,14,28,0.85)';
-  ctx.fillRect(Math.round(px)-5,Math.round(py)-5,11,11);
-  markSpr(shipAt(head),px,py,11);
-  /* what the shades mean, and how much of it you have seen */
+  var sm2=markAt(R,ship.x,ship.y,11);
+  markSpr(shipAt(head),sm2.x,sm2.y,11);
+  /* wrecks salvaged, and how much of it you have seen */
   var ly=R.y+R.h+5;
-  for(k=0;k<3;k++){
-    ctx.fillStyle=FOG_BASE[k];ctx.fillRect(R.x+k*54,ly,5,5);
-    txt(['OPEN','FIELD','DENSE'][k],R.x+k*54+8,ly-1,'#55708f');
-  }
+  txt('WRECKS '+salvDone+'/'+wrecks.length,R.x,ly-1,SALV_STEEL.hi);
   var ex=fogPct().toFixed(0)+'% EXPLORED';
   txt(ex,R.x+R.w-(ex.length*FADV-1),ly-1,'#9fb4cf');
+  /* opened from the minimap, it stays up until told otherwise - say how */
+  if(chartStick&&state===PLAY)
+    txt(hasMouse()?'CLICK TO CLOSE':'TAP TO CLOSE',R.x+R.w/2,ly-1,'#5d7a9e',true);
 }
 function drawChartOverlay(){
   ctx.fillStyle='rgba(5,4,12,0.42)';ctx.fillRect(0,0,W,H);
@@ -3689,7 +4030,7 @@ function drawUpPops(){
     if(y<HUD_H+4)break;
     ctx.globalAlpha=Math.max(0,Math.min(1,u.life/0.45));
     txt(u.s,x,y,u.col);
-    if(u.p)txt(u.p,x+txtW(u.s),y,RARITY[u.r]?RARITY[u.r].col:u.col);
+    if(u.p)txt(u.p,x+txtW(u.s),y,u.r===-1?SALV_STEEL.txt:(RARITY[u.r]?RARITY[u.r].col:u.col));
   }
   ctx.globalAlpha=1;
 }
@@ -4313,8 +4654,10 @@ function drawBoardBlock(){
    everything under it is still in the file and still works; putting it back
    is one entry here. UNLOCKS takes its place: what there is to fit to a
    ship, and later what you have earned. */
+/* TUTORIAL is back, rebuilt for this game: the menu fits five rows at the
+   full button size on a 360-tall canvas, so nothing else had to shrink. */
 var MENU_ITEMS=[['ENTER THE VOID','#c86bff'],['AI RUN','#7cf0c0'],
-                ['UNLOCKS','#5cff5c'],['SETTINGS','#ff6b6b']];
+                ['TUTORIAL','#4fa3ff'],['UNLOCKS','#5cff5c'],['SETTINGS','#ff6b6b']];
 /* The hull button is the one row whose frame and whose contents are coloured
    separately: the frame AND the label keep the purple that settings used to
    wear, and the hull you chose shows only in the ship sprite itself. Settings
@@ -4731,9 +5074,13 @@ window.addEventListener('keydown',function(e){
     }
     return;
   }
-  if(k==='tab'){if(state===PLAY)chartHold=true;return;}
+  if(k==='tab'){if(state===PLAY){
+      if(chartStick&&!e.repeat){chartStick=false;sfx.back();}   /* opened by a click */
+      else if(!chartStick)chartHold=true;}
+    return;}
   if((k==='p'||k==='escape')&&state===PLAY){openSettings();return;}   /* openSettings sounds it */
   if(state===LEVELUP&&k>='1'&&k<='9'&&+k<=UPGRADES.length){applyChoice(+k-1);return;}
+  if(state===SALV){if(k>='1'&&k<='3')applySalvage(+k-1);return;}
   /* R deals again, X skips. Not S: that is a movement key, often already
      held as the cards come up, and one tap would throw a level away. */
   if(state===LEVELUP&&!e.repeat&&k==='r'){refreshCards();return;}
@@ -4955,6 +5302,7 @@ function down(e){
     if(e.type==='touchstart')fsTouch=true;else toggleFS();
     return;
   }
+  if(paneTap(mx,my))return;
   if(askName){
     if(promptMode==='show'){
       /* One button: read it and dismiss. */
@@ -4978,7 +5326,7 @@ function down(e){
     return;
   }
   if(state===SETTINGS){
-    if(inRect(GEAR,mx,my)){dragChan=-1;
+    if(inRect(gearRect(),mx,my)){dragChan=-1;
       if(setPage===1&&fromMenu())closeSettings();
       else if(setPage)setPage=0;
       else closeSettings();
@@ -5007,7 +5355,11 @@ function down(e){
     }
     if(setPage===3){
       for(i=0;i<gpRows().length;i++)
-        if(inRect(gpRect(i),mx,my)){pressed(gpRect(i));gpActivate(i);return;}
+        if(inRect(gpRect(i),mx,my)){pressed(gpRect(i));
+          /* a touch only counts as leave to go full screen once it lifts */
+          if(gpRows()[i][0]==='FULL SCREEN'&&e.type==='touchstart')fsTouch=true;
+          else gpActivate(i);
+          return;}
       if(inRect(backRect(),mx,my)){pressed(backRect());sfx.back();setPage=0;}
       return;
     }
@@ -5023,9 +5375,14 @@ function down(e){
     for(i=0;i<rw.length;i++)if(inRect(pageRect(i),mx,my)){activateRow(i);return;}
     return;
   }
+  if(state===SALV){
+    for(i=0;salvChoices&&i<salvChoices.length;i++)
+      if(inRect(cardRect(i),mx,my)){applySalvage(i);return;}
+    return;
+  }
   if(state===LEVELUP){
     /* the gear first: this branch returns, so a check further down never runs */
-    if(inRect(GEAR,mx,my)){openSettings();return;}
+    if(inRect(gearRect(),mx,my)){openSettings();return;}
     if(inRect(luBtnRect(0),mx,my)){skipLevel();return;}
     if(inRect(luBtnRect(1),mx,my)){refreshCards();return;}
     for(i=0;i<choices.length;i++){var rc=cardRect(i);
@@ -5086,8 +5443,11 @@ function down(e){
     if(wsel){sfx.pick();jumpToWave(wsel);}
     return;
   }
-  if(state===PLAY&&inRect(CHARTB,mx,my)){toggleChart();return;}
-  if(state===PLAY&&inRect(GEAR,mx,my)){openSettings();return;}
+  /* The minimap is the map button now. Latched open, the chart closes when
+     it is tapped - the minimap it was opened from is under it. */
+  if(state===PLAY&&chartStick&&inRect(chartRect(),mx,my)){toggleChart();return;}
+  if(state===PLAY&&mmShown()&&inRect(MM,mx,my)){toggleChart();return;}
+  if(state===PLAY&&inRect(gearRect(),mx,my)){openSettings();return;}
   /* While the bot is flying, the playfield is for watching. The gear above
      still works, and MAIN MENU in there is how you stop it. */
   if(state===PLAY&&autoPlay)return;
@@ -5451,7 +5811,7 @@ function botRate(a,fromX,inflight){
    hurts nothing but will stop you dead with something on your tail; and
    toward the nearest drop once nothing is pressing, because experience left
    on the floor is the most common way a run quietly fails. */
-var BOT_SEE=200,BOT_ROCK=72,BOT_GEM=260,BOT_ARC=0.55;
+var BOT_SEE=200,BOT_ROCK=72,BOT_GEM=260,BOT_ARC=0.55,BOT_GEM_NEAR=140;
 function botMove(){
   var i,a,dx,dy,d,w,px=0,py=0,near=0;
   for(i=0;i<aliens.length;i++){
@@ -5480,16 +5840,151 @@ function botMove(){
     d=Math.hypot(gems[i].x-ship.x,gems[i].y-ship.y);
     if(d<gd&&d<BOT_GEM){gd=d;gx=gems[i].x-ship.x;gy=gems[i].y-ship.y;}
   }
+  var hold=salvW&&!salvW.done;      /* inside a wreck, part salvaged */
   if(near&&press>0){
     /* a slice of tangent, so it arcs around the swarm rather than reversing
        straight into whatever is behind it */
     var ang=Math.atan2(py,px)+BOT_ARC,
-        mx=Math.cos(ang),my=Math.sin(ang);
-    if(gd<1e9){var gm=Math.hypot(gx,gy)||1;mx+=0.4*gx/gm;my+=0.4*gy/gm;}
+        mx=Math.cos(ang),my=Math.sin(ang),o,r;
+    /* Running comes first. What it was doing still leans on the escape a
+       little: back toward the middle of a wreck it is salvaging (a wreck
+       keeps its progress, so being chased out costs nothing but time),
+       toward a drop, or on toward the next wreck. */
+    if(hold){var hx=salvW.x-ship.x,hy=salvW.y-ship.y,hm=Math.hypot(hx,hy)||1;
+      mx+=0.6*hx/hm;my+=0.6*hy/hm;}
+    else if(gd<1e9){var gm=Math.hypot(gx,gy)||1;mx+=0.4*gx/gm;my+=0.4*gy/gm;}
+    else if((o=botObjective())){r=botRoute(o.x,o.y);mx+=0.35*Math.cos(r);my+=0.35*Math.sin(r);}
     return {x:mx,y:my};
+  }
+  /* Nothing pressing. A wreck it is part way through comes before a drop -
+     the drop will still be there - then drops, then the next wreck it has
+     found, and with none found, the nearest ground it has not seen yet. */
+  /* Drops lie around it nearly all the time - aliens die where it is - so
+     "fetch every drop first" meant it never left: a first try at this found
+     no wreck at all in 160 s. A drop close by is still fetched; one further
+     out only bends the way to the next wreck toward it. (A drop left too far
+     behind is gone, so they are not ignored either.) */
+  if(hold)return botArrive(salvW.x,salvW.y);
+  if(gd<BOT_GEM_NEAR)return {x:gx,y:gy};
+  var ob=botObjective();
+  if(ob){
+    if(ob.wreck&&Math.hypot(ob.x-ship.x,ob.y-ship.y)<WRECK_R*1.5)return botArrive(ob.x,ob.y);
+    var ra=botRoute(ob.x,ob.y),tx=Math.cos(ra),ty=Math.sin(ra);
+    if(gd<1e9){var gq=Math.hypot(gx,gy)||1;tx+=0.6*gx/gq;ty+=0.6*gy/gq;}
+    return {x:tx,y:ty};
   }
   if(gd<1e9)return {x:gx,y:gy};
   return {x:0,y:0};                 /* nothing to run from, nothing to fetch */
+}
+/* ================= the bot, salvaging =================
+   It knew nothing about wrecks: two eight-minute runs found 1 and 2 of
+   10-11 and salvaged one between them, by drifting into it. Now it goes
+   looking. */
+/* What it is heading for when nothing is chasing it: the nearest wreck it
+   has found and not finished, or failing that the nearest unseen ground
+   inside the band wrecks are placed in. */
+function botObjective(){
+  var i,w,d,bd=1e9,best=null;
+  for(i=0;i<wrecks.length;i++){w=wrecks[i];
+    if(!w.seen||w.done)continue;
+    d=Math.hypot(w.x-ship.x,w.y-ship.y);
+    if(d<bd){bd=d;best=w;}}
+  if(best)return {x:best.x,y:best.y,wreck:true};
+  var e=botExploreGoal();
+  return e?{x:e.x,y:e.y,wreck:false}:null;
+}
+/* The nearest chart cell not yet seen, leaning toward the way it was
+   already going so it sweeps outward instead of dithering between two
+   frontiers. Held for a few seconds, or until that cell is seen. */
+var botEx=null,botExT=-99;
+function botExploreGoal(){
+  if(botEx&&gameT-botExT<4&&fogAt(botEx.x,botEx.y)<100)return botEx;
+  var i,j,cx,cy,d,c,best=null,bc=1e18,lim=MAP_R-420,hx=0,hy=0,hm;
+  if(botEx){hx=botEx.x-ship.x;hy=botEx.y-ship.y;hm=Math.hypot(hx,hy)||1;hx/=hm;hy/=hm;}
+  for(j=0;j<FOG_N;j++)for(i=0;i<FOG_N;i++){
+    if(FOG[j*FOG_N+i]>=100)continue;
+    cx=-MAP_R+(i+0.5)*FOG_CELL;cy=-MAP_R+(j+0.5)*FOG_CELL;
+    if(Math.hypot(cx,cy)>lim)continue;
+    d=Math.hypot(cx-ship.x,cy-ship.y);
+    c=d*(1.25-0.25*((cx-ship.x)*hx+(cy-ship.y)*hy)/Math.max(1,d));
+    if(c<bc){bc=c;best={x:cx,y:cy};}
+  }
+  botEx=best;botExT=gameT;return best;
+}
+/* Come to rest on a point rather than flying through it: steer for the
+   velocity that would close the gap, so it brakes on the way in. Sits once
+   it is near the middle and nearly still. */
+function botArrive(x,y){
+  var dx=x-ship.x,dy=y-ship.y,vx=dx*1.6-vel.x,vy=dy*1.6-vel.y;
+  if(Math.hypot(dx,dy)<WRECK_R*0.4&&Math.hypot(vel.x,vel.y)<25)return {x:0,y:0};
+  if(Math.hypot(vx,vy)<8)return {x:0,y:0};
+  return {x:vx,y:vy};
+}
+/* A straight line through the debris field, with the ship's own width:
+   the line and one either side of it. */
+function segClear(x0,y0,x1,y1,pad){
+  var L=DFIELD.solid,i,c,dx=x1-x0,dy=y1-y0,len2=dx*dx+dy*dy,t,px,py,rr,
+      lox=Math.min(x0,x1),hix=Math.max(x0,x1),loy=Math.min(y0,y1),hiy=Math.max(y0,y1);
+  if(len2<1)return true;
+  for(i=0;i<L.length;i++){
+    c=L[i];rr=c.r+pad;
+    if(c.x<lox-rr||c.x>hix+rr||c.y<loy-rr||c.y>hiy+rr)continue;
+    t=((c.x-x0)*dx+(c.y-y0)*dy)/len2;
+    if(t<0)t=0;else if(t>1)t=1;
+    px=x0+dx*t-c.x;py=y0+dy*t-c.y;
+    if(px*px+py*py<rr*rr)return false;
+  }
+  return true;
+}
+function botLaneClear(a,len){
+  var cx=Math.cos(a),cy=Math.sin(a),o,ox,oy;
+  for(o=-1;o<=1;o++){ox=ship.x-cy*o*12;oy=ship.y+cx*o*12;
+    if(!segClear(ox,oy,ox+cx*len,oy+cy*len,4))return false;}
+  return true;
+}
+/* Which way to fly for a point that may be behind debris: straight at it
+   if the lane is open, otherwise the open lane nearest that bearing, fanning
+   out 24 degrees at a time. Re-planned four times a second. If it has made
+   no headway in two seconds it is caught on something the lanes missed,
+   and it slides off sideways for a moment, alternating sides. */
+var botRA=null,botRT=-99,botStk={x:0,y:0,t:-99,until:-1,side:1,last:-99};
+function botRoute(gx,gy){
+  var a0=Math.atan2(gy-ship.y,gx-ship.x),d=Math.hypot(gx-ship.x,gy-ship.y),k,a,best=null,
+      FAN=[0,1,-1,2,-2,3,-3,4,-4,5,-5,6,-6];
+  if(gameT-botStk.last>0.5){botStk.x=ship.x;botStk.y=ship.y;botStk.t=gameT;}  /* a fresh trip */
+  botStk.last=gameT;
+  if(gameT>=botStk.t+2){
+    if(Math.hypot(ship.x-botStk.x,ship.y-botStk.y)<40){botStk.until=gameT+1.2;botStk.side=-botStk.side;}
+    botStk.x=ship.x;botStk.y=ship.y;botStk.t=gameT;
+  }
+  if(gameT<botStk.until)return a0+botStk.side*Math.PI/2;
+  if(botRA!==null&&gameT-botRT<0.25)return botRA;
+  var len=Math.min(d,160);
+  for(k=0;k<FAN.length;k++){a=a0+FAN[k]*0.42;if(botLaneClear(a,len)){best=a;break;}}
+  botRA=(best===null)?a0:best;botRT=gameT;
+  return botRA;
+}
+/* The part it takes: whichever stat it has least of, counted in salvage-
+   sized steps above where the stat starts, so a field it has never fitted
+   counts as none. INSANITY only if there is nothing else - it makes the
+   aliens stronger, which a bot playing to survive should not ask for. */
+var BOT_BASE={fire:1,dmg:1,xp:1,hull:1,critd:1.1};
+function botStatSteps(u){
+  var step=u.kind==='mult'?u.vals[SALV_R]/100:u.vals[SALV_R],v;
+  if(u.id==='field')return upField>0?1+(upField-1)/step:0;
+  if(u.id==='frame')return upFrame>0?1+(upFrame-1)/step:0;
+  v={fire:upFire,dmg:upDmg,luck:upLuck,crit:upCrit,critd:upCritD,xp:upXp,
+     pick:upPick,thrust:upThrust,hull:upHull,pierce:upPierce}[u.id];
+  if(v===undefined)return 0;
+  return (v-(BOT_BASE[u.id]||0))/step;
+}
+function botSalvPick(ch){
+  var i,s,best=[],bs=1e18;
+  for(i=0;i<ch.length;i++){
+    s=ch[i].u.id==='curse'?1e9:botStatSteps(ch[i].u);
+    if(s<bs-1e-9){bs=s;best=[i];}else if(Math.abs(s-bs)<=1e-9)best.push(i);
+  }
+  return best[Math.floor(Math.random()*best.length)];
 }
 function botAim(){
   var i,a,half=SHIP_W/2,best=null,bestR=null,bv=-1,cur=null,curR=null;
@@ -5686,12 +6181,13 @@ function wupCard(id){
   if(!WUCARDS[id])WUCARDS[id]={id:'wu_'+id,wid:id,name:WEAPONS[id].name,kind:'wup'};
   return WUCARDS[id];
 }
-function wupGrant(id,k,r){
+function wupGrant(id,k,r,second){
+  if(id==='missile'&&k==='pierce')return;    /* belt and braces: never */
   var v=WUP[k].vals[r],S=wS(id);
   if(k==='crit')S.crit+=v;
   else if(k==='pierce')S.pierce+=v;
   else S[k]+=v/100;
-  S.n++;
+  if(!second)S.n++;
 }
 /* the machine gun keeps its own clock, fireT, as it always has */
 /* Measured with each gun alone against frozen targets 100 m out, no mods:
@@ -6140,6 +6636,8 @@ function update(dt){
   if(tutT>0)tutT=Math.max(0,tutT-dt);   /* the lesson's text easing in */
   if(ringT>0)ringT=Math.max(0,ringT-dt); /* ...and the ring travelling */
   if(state===LEVELUP)luT+=dt;
+  if(salvLock>0)salvLock-=dt;
+  if(state===SALV){salvT+=dt;if(salvAnim<LU_ANIM)salvAnim+=dt;}
   if(state!==PLAY)return;
   /* Still flying in from the menu. Nothing spawns, moves or shoots until the
      ship is where it fights from - the same hold respawnT uses after a death,
@@ -6239,6 +6737,8 @@ function update(dt){
   if(ship.y<-mb){ship.y=-mb;if(vel.y<0)vel.y=0;}
   else if(ship.y>mb){ship.y=mb;if(vel.y>0)vel.y=0;}
   revealFog();
+  updateWrecks(dt);
+  if(state!==PLAY)return;           /* a salvage just opened */
   /* what the ship actually covered, so grinding on a rock is not travel */
   dist+=Math.hypot(ship.x-_px,ship.y-_py);
   /* The view follows the ship until the ship is near a wall, and then it
@@ -6659,6 +7159,13 @@ var FLAME_OR='#ff8a2b',FLAME_YE='#ffe066',FLAME_RD='#ff5a1f',FLAME_WH='#fff6d8';
 /* the nozzle's end in hull coordinates (game pixels below the centre line),
    from the artwork: the engine row is art row 14, rows 13..15 below centre */
 var NOZZLE_V=14;
+/* the flame's half-width at the nozzle, steady (no flicker), plus a pixel -
+   how wide the force field leaves its opening for it */
+function fieldGapW(){
+  var top=Math.max(1,shipTop()),
+      s=Math.max(0,Math.min(1,Math.hypot(vel.x,vel.y)/top));
+  return 3.2+3.6*(upThrust/PCT_FULL)*s+0.35+1;
+}
 function drawExhaust(px,py){
   var top=Math.max(1,shipTop()),
       s=Math.max(0,Math.min(1,Math.hypot(vel.x,vel.y)/top)),
@@ -6913,6 +7420,7 @@ function hullSource(){
   c.width=aw*2;c.height=ah*2;g=c.getContext('2d');
   g.imageSmoothingEnabled=false;
   var fitted=loadW.concat(loadM);
+  if(upFrame>0&&fitted.indexOf('frame')<0)fitted.push('frame');   /* salvaged */
   function paint(tab){
     for(i=0;i<fitted.length;i++){L=tab[fitted[i]];if(!L)continue;
       for(k=0;k<L.length;k++){r=L[k];g.fillStyle=r[4];g.fillRect(r[0],r[1],r[2],r[3]);}}
@@ -6927,7 +7435,8 @@ function hullSource(){
    on it, and the paint. A mod with nothing to show - DAMAGE, LUCK - must not
    throw the baked headings away. */
 function hullWants(){
-  var f=loadW.concat(loadM).filter(function(id){return PART_UNDER[id]||PART_OVER[id];});
+  var f=loadW.concat(loadM).concat(upFrame>0&&loadM.indexOf('frame')<0?['frame']:[])
+    .filter(function(id){return PART_UNDER[id]||PART_OVER[id];});
   return f.join(',')+'|'+shipTheme;
 }
 function bakeShipRot(){
@@ -7038,7 +7547,7 @@ function drawShip(){
   if(lvlInvT<=0&&invT>0&&Math.floor(invT*12)%2===0)return;
   /* the sprite's left edge, worked out exactly as spr() does, so the flame
      shares the hull's pixel grid instead of floating near it */
-  var turned=(state===PLAY||state===LEVELUP||state===SETTINGS);
+  var turned=(state===PLAY||state===LEVELUP||state===SETTINGS||state===TUT||state===SALV);
   if(turned)hullFresh();
   if(turned&&HULL){
     var px=shipPX(),py=shipPY();
@@ -7248,10 +7757,94 @@ var HEART_RIGHT=FR-33, HEART_X=HEART_RIGHT-HEART_W;
    here it has the margin to itself and can be big enough to hit. */
 var GEAR_K=1.8;
 var GEAR={x:W-LB_PAD-30,y:5,w:30,h:30};
-/* The chart button sits next to the gear, on the only other piece of the
-   top bar that is not doing anything. M is taken - it mutes - so the key
-   is Tab, which is where a map lives in most things. */
-var CHARTB={x:W-LB_PAD-64,y:5,w:30,h:30};
+/* ================= the minimap =================
+   A corner of the chart, cut out round the ship at the chart's own scale -
+   3 pixels to 100 m, then zoomed 2x (see MM_Z) - 96 pixels is 1.6 km. It is the
+   same two layers the chart is drawn from, so what it shows and what the
+   chart shows can never disagree. It replaced the map button: clicking it
+   opens the chart, and Tab still holds it up. M is taken - it mutes - so
+   the key is Tab, which is where a map lives in most things.
+   Only while you are flying. Every screen that puts the build columns up
+   (cards, salvage, pause, the chart itself) needs the corner for the
+   loadout, and there the gear goes back to the top. */
+/* Zoomed in 2x on the chart: half the ground (about 1.6 km across),
+   everything on it twice the size. It started on phones, where a game pixel
+   is under one screen pixel and the chart's own scale made the dots specks,
+   and was liked enough to go everywhere. (Phones had a box twice as big for
+   a while too; that covered half the screen's height.) mmBig still says
+   which is a phone, for anything that wants to know. */
+var MM_S=96,MM_Z=1,viewS;
+var MM={x:W-LB_PAD-2-MM_S,y:7,w:MM_S,h:MM_S};
+var GEAR_TOP=5,GEAR_LOW=MM.y+MM.h+4;
+function mmBig(){return !hasMouse()&&(viewS||2)<1.3;}
+function mmLayout(){
+  if(!MM)return;                              /* fit() can run before this exists */
+  var b=mmBig();
+  MM_S=96;MM_Z=2;
+  MM.w=MM.h=MM_S;MM.x=W-LB_PAD-2-MM_S;
+  GEAR_LOW=MM.y+MM.h+4;
+}
+mmLayout();
+function mmShown(){
+  if(state===PLAY)return !chartOn();
+  if(state===TUT)return !tutPanes();
+  return false;
+}
+/* The gear sits under the minimap whenever the minimap is up, at the x it
+   always had, and back in the corner when it is not. */
+function gearRect(){return {x:GEAR.x,y:mmShown()?GEAR_LOW:GEAR_TOP,w:GEAR.w,h:GEAR.h};}
+function mmHover(){return hasMouse()&&state===PLAY&&inRect(MM,hovX,hovY);}
+/* a world point on the minimap; clamped to the rim for the things worth
+   knowing the way to even when they are off it */
+function mmAt(ox,oy,wx,wy,sz,clamp){
+  var S=CHART_S/(MAP_R*2)*MM_Z,x=ox+(wx+MAP_R)*S,y=oy+(wy+MAP_R)*S,h=sz/2,
+      cx=MM.x+MM.w/2,cy=MM.y+MM.h/2,dx=x-cx,dy=y-cy,
+      lx=MM.w/2-h,ly=MM.h/2-h,f;
+  /* pulled in along the line from you, not squared off to the nearest
+     corner, so the marker on the rim points the way it really is */
+  if(clamp&&(Math.abs(dx)>lx||Math.abs(dy)>ly)){
+    f=Math.min(lx/Math.max(1e-6,Math.abs(dx)),ly/Math.max(1e-6,Math.abs(dy)));
+    x=cx+dx*f;y=cy+dy*f;}
+  return {x:x,y:y};
+}
+function drawMinimap(){
+  if(!mmShown())return;
+  var R=MM,Z=MM_Z,S=CHART_S/(MAP_R*2)*Z,CS=CHART_S*Z,MK=13,
+      sm=ctx.imageSmoothingEnabled,i,a,p,
+      /* the chart's top-left corner, placed so the ship lands dead centre;
+         whole pixels, so the debris dots stay crisp as it scrolls */
+      ox=Math.round(R.x+R.w/2-(ship.x+MAP_R)*S),
+      oy=Math.round(R.y+R.h/2-(ship.y+MAP_R)*S);
+  ctx.fillStyle=mmHover()?'#6f8bb0':'#2a3b55';
+  ctx.fillRect(R.x-Z,R.y-Z,R.w+2*Z,R.h+2*Z);
+  ctx.fillStyle=VOID_COL;ctx.fillRect(R.x,R.y,R.w,R.h);       /* past the walls */
+  ctx.save();
+  ctx.beginPath();ctx.rect(R.x,R.y,R.w,R.h);ctx.clip();
+  ctx.fillStyle='#090a13';ctx.fillRect(ox,oy,CS,CS);          /* the map */
+  ctx.imageSmoothingEnabled=true;
+  ctx.drawImage(fogCanvas(),ox,oy,CS,CS);
+  ctx.imageSmoothingEnabled=false;
+  ctx.drawImage(chartDots(),ox,oy,CS,CS);
+  ctx.imageSmoothingEnabled=sm;
+  /* the walls, where they come into view */
+  ctx.fillStyle=WALL_COL;
+  ctx.fillRect(ox-Z,oy-Z,CS+2*Z,Z);ctx.fillRect(ox-Z,oy+CS,CS+2*Z,Z);
+  ctx.fillRect(ox-Z,oy,Z,CS);ctx.fillRect(ox+CS,oy,Z,CS);
+  /* where you started */
+  var sx0=ox+CS/2,sy0=oy+CS/2;
+  ctx.fillStyle='#d8c27a';
+  ctx.fillRect(sx0-2*Z,sy0,5*Z,Z);ctx.fillRect(sx0,sy0-2*Z,Z,5*Z);
+  /* wrecks you have found, when they are in the window */
+  for(i=0;i<wrecks.length;i++){var wk=wrecks[i];if(!wk.seen)continue;
+    wreckSprite(wk);p=mmAt(ox,oy,wk.x,wk.y,MK,false);
+    ctx.globalAlpha=wk.done?0.4:1;markSpr(wk.icon,p.x,p.y,MK);ctx.globalAlpha=1;}
+  /* bosses, always: one off the edge sits on the rim, the way to go */
+  for(i=0;i<aliens.length;i++){a=aliens[i];if(!a.t.boss)continue;
+    p=mmAt(ox,oy,a.x,a.y,MK,true);markSpr(a.t.spr,p.x,p.y,MK);}
+  ctx.restore();
+  /* and you, in the middle */
+  markSpr(shipAt(head),R.x+R.w/2,R.y+R.h/2,MK);
+}
 /* The button latches it on, for touch and for anyone who would rather not
    hold a key down. Tab on top of that is a hold. */
 function toggleChart(){if(state!==PLAY)return;
@@ -7266,10 +7859,7 @@ function drawChartIcon(col,atx,aty){
     ctx.fillRect(atx+3+i*8,aty+5+up,7,19-up*2);}
   ctx.fillStyle='#4fa3ff';ctx.fillRect(atx+13,aty+13,3,3);
 }
-function drawChartBtn(){
-  drawChartIcon(chartOn()?'#ffe066':'#45617f',CHARTB.x,CHARTB.y);
-  drawFsBtn();
-}
+function drawChartBtn(){drawMinimap();}
 /* ================= full screen =================
    A button in the top bar beside the chart and the gear, another in the top
    right of the home screen, and F on the keyboard. The browser decides
@@ -7302,8 +7892,9 @@ document.addEventListener('webkitfullscreenchange',function(){fit();});
 /* where the button is on this screen, if it is on this screen at all */
 function fsRect(){
   if(!fsApi())return null;
+  /* The menu only. You go full screen before a run if you want it, and
+     mid-run it is a row in SETTINGS > GAMEPLAY, and F. */
   if(state===MENU)return askName?null:{x:W-LB_PAD-30,y:5,w:30,h:30};
-  if(runBehind()&&state!==TUT)return FSB;
   return null;
 }
 /* Four corners: pointing out to go full screen, pointing in to come back. */
@@ -7331,8 +7922,8 @@ function drawFsBtn(){
    still draws it that size. */
 function drawGear(col,atx,aty,k){
   k=(k===undefined?1:k);
-  var cx=(atx===undefined?GEAR.x+GEAR.w/2:atx),
-      cy=(aty===undefined?GEAR.y+GEAR.h/2:aty);
+  var G=gearRect(),cx=(atx===undefined?G.x+G.w/2:atx),
+      cy=(aty===undefined?G.y+G.h/2:aty);
   var R=Math.ceil(7*k),arm=Math.max(1,Math.round(k));
   ctx.fillStyle=col;
   for(var y=-R;y<=R;y++)for(var x=-R;x<=R;x++){
@@ -7360,16 +7951,30 @@ function drawShield(){
         ol=fieldOutline(rotorIdx(head)),n=ol.pts.length,k,q,
         lit=Math.round(n*(0.36+0.64*frac)),
         off=Math.floor(gameT*n*0.18),hi=Math.max(4,Math.round(n*0.06)),
-        x0=cx-Math.floor(ol.d/2),y0=cy-Math.floor(ol.d/2);
+        x0=cx-Math.floor(ol.d/2),y0=cy-Math.floor(ol.d/2),
+        /* An opening where the exhaust comes out, so the line does not run
+           across the flame. Turned into the hull's own frame exactly as
+           drawExhaust does it: v is how far astern, u how far to the side.
+           The flame's width at the nozzle, without its flicker so the edges
+           hold still, and a pixel of air either side - it opens wider as
+           the flame grows with thrust and speed. */
+        ga=rotorIdx(head)*Math.PI*2/ROT_N+Math.PI/2,gco=Math.cos(ga),gsi=Math.sin(ga),
+        gw=fieldGapW();
+    function gap(q){
+      var dx=x0+q[0]+0.5-cx,dy=y0+q[1]+0.5-cy;
+      return (-dx*gsi+dy*gco)>NOZZLE_V-1&&Math.abs(dx*gco+dy*gsi)<=gw;
+    }
     ctx.fillStyle=SH_COL;
     for(k=0;k<n;k++){
       if(((k+off)%n)>=lit)continue;
-      q=ol.pts[k];ctx.fillRect(x0+q[0],y0+q[1],1,1);
+      q=ol.pts[k];if(gap(q))continue;
+      ctx.fillRect(x0+q[0],y0+q[1],1,1);
     }
     ctx.fillStyle='#e6dcff';
     for(k=0;k<hi;k++){
       q=ol.pts[(((Math.floor(gameT*n*0.5)+k)%n)+n)%n];
       if(((((Math.floor(gameT*n*0.5)+k)%n)+off)%n)>=lit)continue;
+      if(gap(q))continue;
       ctx.fillRect(x0+q[0],y0+q[1],1,1);
     }
   }
@@ -7459,7 +8064,11 @@ var RH_H=7;
    changes every pixel that is not a bar. */
 function runBarRects(){
   var sm=shMax();
-  return {x:8,rw:Math.min(132,W-16),sy:5,hy:sm>0?11:8,h:RH_H,sm:sm};
+  /* With a field the hull drops a few pixels further than the field needs,
+     so the two numbers have air between them instead of nearly touching.
+     Without one the hull keeps its own spot, the same 7px in from the top as
+     from the left. */
+  return {x:8,rw:Math.min(132,W-16),sy:5,hy:sm>0?14:8,h:RH_H,sm:sm};
 }
 function drawRunHud(){
   /* The same place at every moment of the run. These used to pull in to the
@@ -7760,7 +8369,7 @@ function readBlock(x,i,label,value,col,right){
 function drawReadouts(){
   if(!runBehind())return;
   if(chartOn())return;        /* the overlay draws its own */
-  if(!(state===TUT||state===LEVELUP||
+  if(!((state===TUT&&tutPanes())||state===LEVELUP||state===SALV||
        (state===SETTINGS&&setShowsRun()&&setPage===0)))return;
   var a=uiRead();
   if(a<=0)return;
@@ -7904,8 +8513,24 @@ function drawLoadout(){
     r=loBoxRect(0,i);
     if(inRect(r,hovX,hovY)){wTipQ={id:loadW[i],r:r};break;}
   }
+  /* A phone has no pointer to hover with, so a tap pins one up instead -
+     and a click does the same on a computer, for reading it at leisure. */
+  if(!wTipQ&&wTipPin&&hasW(wTipPin)&&state!==TUT)
+    wTipQ={id:wTipPin,r:loBoxRect(0,loadW.indexOf(wTipPin))};
 }
-var wTipQ=null;
+var wTipQ=null,wTipPin=null;
+/* where the gun panes are on screen right now, for a tap to land on */
+function panesShown(){
+  return state===LEVELUP||state===SALV||(state===SETTINGS&&setShowsRun()&&setPage===0)||
+         (state===PLAY&&chartOn());
+}
+/* true if the tap was on a gun's pane and has been used up */
+function paneTap(mx,my){
+  if(!panesShown())return false;
+  for(var i=0;i<loadW.length;i++)if(inRect(loBoxRect(0,i),mx,my)){
+    wTipPin=(wTipPin===loadW[i])?null:loadW[i];sfx.pick();return true;}
+  return false;
+}
 function drawWTipLate(){
   if(wTipQ&&hasW(wTipQ.id))drawWTip(wTipQ.id,wTipQ.r);
   wTipQ=null;
@@ -8086,6 +8711,23 @@ function drawCardFace(rc0,c,i,ce){
      the stat in white - so it reads as "this gun: this stat" and apart from
      a mod card at a glance. Its two tags are the gun's colour and the
      stat's, the stat's being the same colour its mod wears. */
+  if(c.u.kind==='wup'&&WUP[c.s]&&c.s2&&WUP[c.s2]){
+    /* Two upgrades: the gun on top in its colour, then one row each - the
+       stat in its own colour, what it adds in the rarity's colour, and the
+       gun's number now and after. */
+    var wc2=WEAPONS[c.u.wid].col,rows2=[c.s,c.s2],q,yy,vx;
+    txt(WUP_NAME[c.u.wid],rc.x+15,rc.y+8,wc2);
+    txt('DOUBLE',rc.x+rc.w-32,rc.y+8,R.col,true);
+    for(q=0;q<2;q++){
+      yy=rc.y+21+q*12;
+      ctx.fillStyle=upColour(rows2[q]);ctx.fillRect(rc.x+15,yy+2,3,3);
+      txt(WUP[rows2[q]].name,rc.x+22,yy,upColour(rows2[q]));
+      vx=rc.x+22+txtW('CRIT DAMAGE')+6;
+      txt('+'+WUP[rows2[q]].vals[c.r]+upUnit(rows2[q]),vx,yy,R.col);
+      txt(wupDetail(c.u.wid,rows2[q],c.r),vx+txtW('+68%')+8,yy,'#9fd8ff');
+    }
+    return;
+  }
   if(c.u.kind==='wup'&&WUP[c.s]){
     var wc=WEAPONS[c.u.wid].col,wn=WUP_NAME[c.u.wid]+' ';
     txt(wn,rc.x+15,rc.y+10,wc);
@@ -8127,6 +8769,8 @@ var IC_HELP =['..#####..','.##...##.','##.....##','......##.','....###..',
               '....##...','.........','....##...','....##...'];
 var IC_EYE  =['..#####..','.#.....#.','#..###..#','#.#...#.#','#..###..#','.#.....#.','..#####..'];
 var IC_HIT  =['....#....','..#.#.#..','...###...','.#######.','...###...','..#.#.#..','....#....'];
+var IC_FS   =['###...###','#.......#','#.......#','.........','.........',
+              '.........','#.......#','#.......#','###...###'];
 var IC_KEY  =['..###....','.#...#...','.#...#...','..###....','...#.....',
               '...##....','...#.....','...###...','.........'];
 /* ================= unlocks =================
@@ -8178,7 +8822,7 @@ function drawUnlocks(){
     /* Every gun's upgrade ladder is the same five, so it is one table under
        the four rather than the same table four times. */
     var ly=unlkCell(2,2,80,90,7).y+90+8;
-    txt('WEAPON UPGRADES - ANY RARITY, FOR ANY GUN YOU HAVE FITTED. NO PIERCE ON MISSILES.',W/2,ly,'#55708f',true);
+    txt('WEAPON UPGRADES - RARE AND UP MAY CARRY TWO AT ONCE. NO PIERCE ON MISSILES.',W/2,ly,'#55708f',true);
     var cw5=Math.floor((W-40-4*8)/5);
     for(i=0;i<WUP_STATS.length;i++){
       var k5=WUP_STATS[i],x5=20+i*(cw5+8),col5=upColour(k5);
@@ -8249,6 +8893,9 @@ var VOLC=['#8a7320','#d9b02e','#ffe066'],VOLT=['#b9a155','#ffdf8f','#fff3c4'];
 function rowStyle(label){
   if(label==='DAMAGE NUMBERS')          /* gold, matching a crit number */
     return dmgNumbers?{c:'#ffd34d',t:'#fff3c4',i:IC_HIT}:{c:'#5a6472',t:'#9aa7b5',i:IC_HIT};
+  /* cyan like the old full screen button when it was lit, grey when off */
+  if(label==='FULL SCREEN')
+    return fsOn()?{c:'#8fe9ff',t:'#d4f6ff',i:IC_FS}:{c:'#5a6472',t:'#9aa7b5',i:IC_FS};
   if(label==='AUTO LEVEL')
     return autoLevel?{c:'#ff5fd2',t:'#ffc4ef',i:IC_UP}:{c:'#5a6472',t:'#9aa7b5',i:IC_UP};
   /* One colour either way, unlike the two switches above it. Their greyed-out
@@ -8299,101 +8946,143 @@ function infoRows(){return [
                           'KILLING A BOSS PATCHES YOU BACK UP.']]
 ];}
 /* ================= the tutorial =================
-   A real run, honestly levelled by jumpToWave, stopped dead and narrated. It
-   is not a mock-up of the run UI: it IS the run UI, because the tutorial is
-   just another state the run can be drawn behind, the way the pause screen
-   and the card screen are. update() already returns early for anything that
-   is not PLAY, so the starfield keeps moving and the thruster keeps burning
-   while nothing about the game advances - a still picture that does not look
-   dead, for free.
-   Nothing here can reach the leaderboard: jumpToWave sets testRun. */
-/* Wave 14, not wave 1. The lesson points at the stats column and calls it
-   your whole build, so the column has to have a build in it - at wave 1 every
-   line reads 1.00X and the claim is hollow. Fourteen is also clear of the
-   boss on every tenth, which would otherwise be the alien filling the screen
-   during the step about ordinary aliens. */
-var TUT_WAVE=14;
-/* The demo's aliens, by name. Scouts and a drone only: those are the two
-   kinds a wave-one player actually meets, and the step about variants points
-   at the drone, which cannot be done if the cast is whatever the wave-14
-   queue happened to deal. Fractions of the field, so they stay spread at any
-   width; y is below the panel and above the ship. */
-var TUT_DEMO=[{k:'scout',x:0.24,y:176},
-              {k:'drone',x:0.62,y:222},
-              {k:'scout',x:0.40,y:266}];
-/* step 0 is the title card; 1..9 are the lessons */
+   A real run, stopped dead and narrated. It is not a mock-up of the run UI:
+   it IS the run UI, because the tutorial is just another state the run can
+   be drawn behind, the way the pause screen and the card screen are.
+   update() returns early for anything that is not PLAY, so the stars keep
+   moving and the thruster keeps burning while nothing about the game
+   advances - a still picture that does not look dead, for free.
+   Rebuilt for the open field: the lane game's version taught waves, lives
+   and a ship that only moved sideways, none of which this game has. The
+   framework - the panel, the travelling ring, the wrapped coloured text,
+   the buttons - is the old one, unchanged.
+   Nothing here can reach the leaderboard: tutStart makes it a test run. */
+/* step 0 is the title card; 1..10 are the lessons */
 var tutStep=0, tutQuiet=false, TUT_FADE=0.16, tutT=0;
 /* Every claim in here is checked against the code in tuttest.js, so a balance
    change that makes one of these lines false fails the suite rather than
    quietly misleading a new player. Written as whole sentences and wrapped to
    the panel at draw time, so the words stay readable in the source and the
    line breaks follow the panel rather than being guessed once. */
-function tutSteps(){return [
-  /* Three different machines, three different true answers. A phone has no
-     A or D to press and no CONTROLS row to change - it steers by touch, and
-     the ship goes wherever the finger is. Telling a phone player to use the
-     keyboard, and pointing them at a settings row that is not on their
-     screen, is two dead ends in the first step of the lesson. */
-  ['PILOTING',hasMouse()
+/* Each step: heading, lines, what the ring goes round, and how the step is
+   shown. dock says where the panel goes - 'auto' tries the top, the bottom
+   and the middle of the field and takes whichever covers least of what is
+   being pointed at; 'left' and 'right' stand it tall beside the cards for
+   the screens that fill the middle. scene puts a real screen up behind the
+   step: the level-up screen, the map, or a weapon's readout. */
+var TUT_BTNC='#8fb4e8';
+/* The steps about the cards, the build columns or the chart. Only these put
+   the columns up behind the lesson - in a run only those screens show them -
+   and every other step shows the run as you fly it, minimap and all. */
+var TUT_PANE_T={lucards:1,lucard3:1,lubtns:1,stats:1,statsA:1,statsB:1,
+                weapons:1,tip:1,mods:1,chartmap:1,chartinfo:1};
+function tutPanes(){
+  if(tutStep<1)return false;
+  var st=tutSteps()[tutStep-1];
+  return !!(st&&TUT_PANE_T[st[2]]);
+}
+function tutSteps(){var pc=hasMouse(),fs=fsApi(),A={dock:'auto'};return [
+  ['PILOTING',pc
     ?['THIS IS YOUR SPACESHIP.',
-      mouseSteer
-        ?'YOU CAN EITHER USE A AND D OR YOUR MOUSE TO CONTROL YOUR SHIP.'
-        :'USE A AND D TO CONTROL YOUR SHIP.',
-      /* named the way settings names it, and pointing at the page it is on */
-      [['YOU CAN CHANGE TO YOUR PREFERRED CONTROL TYPE IN SETTINGS UNDER',null],
-       ['GAMEPLAY.',tutGpCol()]],
-      'YOUR SHIP\'S WEAPON FIRES AUTOMATICALLY.']
+      'FLY WITH W A S D OR THE ARROW KEYS - IT GOES ANY WAY YOU PUSH AND TURNS TO FACE WHERE IT IS HEADING.',
+      'YOUR WEAPONS AIM AND FIRE BY THEMSELVES. FLYING WELL IS YOUR WHOLE JOB.']
     :['THIS IS YOUR SPACESHIP.',
-      'TOUCH AND DRAG TO FLY - YOUR SHIP GOES WHERE YOUR FINGER IS.',
-      'YOUR SHIP\'S WEAPON FIRES AUTOMATICALLY.'],'ship'],
-  ['THE OPPOSITION',['ALIENS DESCEND IN WAVES.',
-    'KILL THEM BEFORE THEY REACH YOU.',
-    'LETTING ANY ALIEN HIT OR PASS YOU DAMAGES YOUR SHIP\'S HULL.'],'field'],
-  ['SURVIVAL',[[['THESE ARE YOUR',null],['LIVES.',HEART_FULL]],
-    'EACH ONE HAS '+SEG+' SEGMENTS, DIFFERENT ALIENS DEAL DIFFERENT AMOUNTS OF DAMAGE WHEN PASSING OR HITTING YOU.',
-    /* an actual heart, in the hearts' own colour, instead of the word */
-    [['SOME WILL ONLY TAKE AWAY A SEGMENT, OTHERS WILL TAKE AWAY A FULL',null],
-     ['\u2665',HEART_FULL],['OR MORE.',null]],
-    [['LOSE ALL '+START_LIVES,null],['LIVES',HEART_FULL],
-     ['AND YOUR RUN IS OVER...',null]]],'lives'],
-  ['LEVELING UP',['KILLING ALIENS OR COMPLETING A WAVE GRANTS YOU XP.',
-    'DIFFERENT ALIENS GRANT DIFFERENT AMOUNTS OF XP, BIGGER USUALLY MEANS MORE, WITH BOSSES BEING THE MOST.',
-    'FILL UP THIS BAR AND YOU WILL LEVEL UP, THE XP REQUIRED FOR EACH LEVEL GOES UP EVERY TIME.'],'xp'],
-  ['UPGRADES',['LEVELING UP DEALS YOU '+CARDS+' CARDS.',
-    'EACH CARD WILL INCREASE ONE OF THE STATS SHOWN ON THE LEFT SIDE OF THE SCREEN.',
-    /* each name in the colour of the card it names, straight off RARITY, so
-       the legend and the cards under it can never disagree */
-    /* two pairs to a line: as one line it wrapped after 'GOLD =' and left
-       INSANITY stranded on its own */
-    [['GREY = COMMON,',RARITY[0].col],['BLUE = RARE,',RARITY[1].col]],
-    [['PURPLE = ULTRA,',RARITY[2].col],['GOLD = INSANITY.',RARITY[3].col]],
-    'THE HIGHER THE RARITY, THE MORE IT INCREASES YOUR STATS.'],'cards'],
-  ['STATISTICS',['THESE ARE YOUR STATS.',
-    'THE HIGHER THEY ARE THE FURTHER YOU WILL GO.',
-    'THE BUILD YOU CHOOSE IS UP TO YOU.',
-    /* the two words that are buttons, each in its button's own colour.
-       CARD GUIDE reads its colour from the row itself, so recolouring that
-       row moves this with it. */
-    /* split here so the line does not end on 'IN SETTINGS UNDER' with the
-       word it is pointing at orphaned below */
-    [['AN EXPLANATION ON HOW EVERY UPGRADE CARD AND STAT WORKS CAN BE FOUND IN THE',null],
-     ['CARD GUIDE',rowStyle('CARD GUIDE').c]],
-    [['IN SETTINGS UNDER',null],['GAMEPLAY.',tutGpCol()]]],'stats'],
-  ['WAVES',['THIS IS YOUR WAVE COUNTER.',
-    'THE ALIENS GET STRONGER AFTER EVERY WAVE.',
-    /* bossBounty puts you back to exactly three whole hearts, whatever you
-       were on - see the note on it. */
-    'EVERY TENTH WAVE A BOSS APPEARS, DEFEAT THEM TO EARN LOTS OF XP AND RESTORE ALL YOUR LIVES!',
-    'KEEP IN MIND IF A BOSS HITS OR PASSES YOU, YOU WILL DIE INSTANTLY...'],'wave'],
-  ['VARIANTS',['A NEW VARIANT OF ALIENS WILL SHOW UP AFTER EVERY BOSS.',
-    'EVERY VARIANT HAS A DIFFERENT STRENGTH, BE CAREFUL!'],'drone'],
-  ['INSANITY MODE',['TRY SURVIVE AS LONG AS POSSIBLE.',
-    'BEATING THE WAVE '+MAXWAVE+' BOSS WILL LEAD YOU TO INSANITY MODE!',
-    'INSANITY MODE IS INFINITE.',
-    'SEE HOW LONG YOU CAN LAST...'],'wave'],
-  ['LEADERBOARD',['AFTER COMPLETING A RUN YOUR HIGH SCORE AND PERFORMANCE WILL BE SHOWN ON THE LEADERBOARD.',
-    'CLIMB THE RANKS AND EARN YOUR PLACE IN THE VOID.'],'board']
+      'PUT A FINGER DOWN ANYWHERE AND SLIDE IT - THE SHIP FLIES WHICHEVER WAY YOU SLIDE. THE CENTRE STAYS WHERE YOUR FINGER LANDED. LIFT IT AND THE SHIP DRIFTS TO A STOP.',
+      'YOUR WEAPONS AIM AND FIRE BY THEMSELVES.'],'ship',A],
+  ['THE OPPOSITION',['ALIENS COME AT YOU FROM EVERY SIDE AND NEVER STOP CHASING.',
+    'EVERY SO OFTEN A SWARM HITS FROM ONE SIDE ALL AT ONCE.',
+    'THE LONGER YOU LAST, THE MORE AND TOUGHER THEY GET.',
+    'DEBRIS STOPS YOUR SHOTS AND YOUR SHIP ALIKE.'],'aliens',A],
+  ['HULL INTEGRITY',[[['THIS',null],['GREEN BAR',C_HULL],['IS YOUR HULL. THE NUMBERS ARE WHAT IS LEFT OUT OF YOUR MAXIMUM.',null]],
+    'IT TURNS AMBER BELOW HALF AND RED BELOW A QUARTER.',
+    'ANY ALIEN THAT TOUCHES YOU TAKES A CHUNK - BIGGER ONES TAKE MORE. AT ZERO, YOUR RUN IS OVER.',
+    [['THE',null],['HULL INTEGRITY',C_HULL],['MOD RAISES THE MAXIMUM, AND THE EXTRA ARRIVES REPAIRED. KILLING A BOSS PATCHES YOU UP.',null]]],'hull',A],
+  ['FORCE FIELD',[[['THE THIN',null],['PURPLE BAR',SH_COL],['ABOVE IT IS YOUR FORCE FIELD - IT APPEARS ONCE YOU INSTALL THE',null],['FORCE FIELD',SH_COL],['MOD.',null]],
+    'IT TAKES EVERY HIT BEFORE YOUR HULL, AND A BIG HIT NEVER SPILLS OVER INTO THE HULL.',
+    'GO '+SH_DELAY+' SECONDS WITHOUT A HIT AND IT RECHARGES.',
+    'THE PURPLE OUTLINE ROUND YOUR SHIP IS THE SAME FIELD, AND SHRINKS AS IT RUNS DOWN.'],'field',A],
+  ['XP AND LEVELS',['ALIENS DROP GEMS WHEN THEY DIE - BIGGER ALIENS DROP MORE. FLY OVER THEM TO COLLECT THEIR XP.',
+    'THE BAR ALONG THE BOTTOM FILLS AS YOU COLLECT. BOTTOM LEFT IS YOUR LEVEL; BOTTOM RIGHT IS YOUR XP AND WHAT THE NEXT LEVEL NEEDS.',
+    'EACH LEVEL NEEDS A LITTLE MORE XP THAN THE LAST.'],'xp',A],
+  /* the boss clock pauses while one is alive, so the gap is counted from
+     the kill, roughly */
+  ['THE CLOCK',['THIS IS HOW LONG YOU HAVE LASTED IN THIS RUN.',
+    'THE FIRST BOSS COMES AT '+clockTxt(BOSS_FIRST)+', THE NEXT ABOUT '+clockTxt(BOSS_EVERY)+' AFTER YOU KILL IT. BOSSES STAY ON THE MAP UNTIL YOU KILL THEM.',
+    'EACH KILL REPAIRS YOUR HULL AND BRINGS A NEW SPECIES OF ALIEN.',
+    'IF A BOSS TOUCHES YOU, YOUR RUN ENDS ON THE SPOT...'],'clock',A],
+  ['MINIMAP AND SETTINGS',['TOP RIGHT IS THE MINIMAP: THE AREA AROUND YOU. YOU ARE THE SHIP IN THE MIDDLE.',
+    'DEBRIS, WRECKS AND BOSSES SHOW ON IT - A BOSS OFF THE EDGE SITS ON THE RIM, POINTING THE WAY.',
+    [['MINIMAP',TUT_BTNC],[pc?'- CLICK IT FOR THE FULL MAP, OR HOLD TAB.':'- TAP IT TO OPEN THE FULL MAP.',null]],
+    [['SETTINGS',TUT_BTNC],[pc?'- THE GEAR UNDER IT PAUSES. KEY: P OR ESC.':'- THE GEAR UNDER IT PAUSES THE GAME.',null]]]
+    .concat(pc?['M MUTES ALL SOUND.'+(fs?' F IS FULL SCREEN.':'')]:[]),'buttons',A],
+  ['LEVELING UP',['EVERY LEVEL PAUSES THE GAME AND DEALS YOU '+CARDS+' CARDS.',
+    pc?'CLICK A CARD TO TAKE IT, OR PRESS 1, 2 OR 3.':'TAP A CARD TO TAKE IT.',
+    'THE FIRST CARD OF ANY WEAPON OR MOD INSTALLS IT, AND IS ALWAYS COMMON. AFTER THAT, ITS CARDS UPGRADE IT.',
+    [['WHITE = COMMON',RARITY[0].col]],[['BLUE = RARE',RARITY[1].col]],
+    [['PURPLE = ULTRA',RARITY[2].col]],[['GOLD = INSANITY',RARITY[3].col]],
+    'THE RARER THE CARD, THE BIGGER THE UPGRADE - AND A RARE OR BETTER WEAPON CARD MAY CARRY TWO UPGRADES AT ONCE.',
+    [['THE',null],['LUCK',C_LUCK],['MOD MAKES RARER CARDS COME UP MORE OFTEN.',null]]],
+    'lucards',{dock:'right',scene:'levelup'}],
+  ['READING A CARD',['THE HEADING SAYS WHAT A CARD IS. A WEAPON\'S CARDS ARE HEADED WITH THE WEAPON, IN ITS OWN COLOUR.',
+    'TOP RIGHT IS WHAT IT ADDS, IN THE COLOUR OF ITS RARITY - OR INSTALL, FOR A FIRST CARD.',
+    'UNDERNEATH IS YOUR NUMBER NOW, AND WHAT THE CARD TAKES IT TO.'],
+    'lucard3',{dock:'right',scene:'levelup'}],
+  ['SKIP AND REFRESH',[[['SKIP',TUT_BTNC],[(pc?'(X) ':'')+'TAKES NOTHING AND CARRIES ON.',null]],
+    [['REFRESH',C_LUCK],[(pc?'(R) ':'')+'DEALS '+CARDS+' NEW CARDS. YOU GET '+REFRESH_MAX+' A RUN.',null]],
+    'THE CARDS IGNORE TAPS FOR A SPLIT SECOND AS THEY APPEAR, SO A TAP MEANT FOR THE GAME CANNOT GRAB ONE BY ACCIDENT.',
+    'AFTER YOU CHOOSE, YOU GET HALF A SECOND OF SAFETY TO FIND YOUR FEET.'],
+    'lubtns',{dock:'right',scene:'levelup'}],
+  ['YOUR STATS',['DOWN THE LEFT ARE YOUR SHIP\'S STATS - EVERYTHING YOUR MODS HAVE BUILT. THEY APPLY TO EVERY WEAPON YOU HAVE.',
+    pc?'THEY SHOW WHENEVER YOU LEVEL UP, PAUSE, OR HOLD TAB.'
+      :'THEY SHOW WHENEVER YOU LEVEL UP, PAUSE, OR OPEN THE MAP.',
+    'A STAT WHOSE MOD YOU HAVE NOT INSTALLED STAYS AT ITS STARTING VALUE.'],'stats',A],
+  ['SURVIVAL AND DAMAGE',[[['HULL INTEGRITY',C_HULL],['AND',null],['FORCE FIELD',SH_COL],['- HOW MUCH YOU CAN TAKE, AS A MULTIPLIER AND IN POINTS.',null]],
+    [['FIRE RATE',C_FIRE],['- HOW MUCH FASTER EVERY WEAPON FIRES.',null]],
+    [['DAMAGE',C_DMG],['- WHAT EVERY HIT IS MULTIPLIED BY.',null]],
+    [['CRITICAL CHANCE',C_CRIT],['- HOW OFTEN A HIT CRITS.',null]],
+    [['CRITICAL DAMAGE',C_CRITD],['- WHAT A CRIT MULTIPLIES IT BY.',null]],
+    [['PIERCE',C_PIERCE],['- ALIENS EACH SHOT GOES THROUGH. NOT MISSILES.',null]]],'statsA',A],
+  ['LUCK, XP AND MOVEMENT',[[['LUCK',C_LUCK],['- HOW OFTEN RARER CARDS COME UP.',null]],
+    [['XP GAIN',C_XP],['- MULTIPLIES THE XP IN EVERY GEM.',null]],
+    [['PICKUP RANGE',C_PICK],['- HOW FAR AWAY GEMS GET PULLED IN, IN METRES.',null]],
+    [['THRUSTER',C_THRUST],['- YOUR TOP SPEED.',null]]],'statsB',A],
+  ['YOUR WEAPONS',['THESE ARE YOUR WEAPONS - UP TO 4. EVERY RUN STARTS WITH THE MACHINE GUN.',
+    'AN EMPTY BOX IS A FREE SLOT; NEW WEAPONS COME FROM THE CARDS. THE COUNT ABOVE IS HOW MANY ARE FILLED.',
+    'LV IS A WEAPON\'S LEVEL: 1, PLUS EVERY UPGRADE CARD IT HAS TAKEN.'],'weapons',A],
+  ['WEAPON STATS',[pc?'POINT AT A WEAPON - OR CLICK IT TO KEEP IT UP - TO SEE WHAT IT IS FIRING WITH.'
+                    :'TAP A WEAPON TO SEE WHAT IT IS FIRING WITH. TAP IT AGAIN TO HIDE IT.',
+    'THOSE ARE ITS OWN NUMBERS: YOUR MODS PLUS ITS UPGRADES. A WEAPON UPGRADE ONLY EVER CHANGES THAT ONE WEAPON.',
+    'MISSILES HAVE NO PIERCE ROW - THEY BURST ON THE FIRST THING THEY HIT.'],'tip',{dock:'auto',scene:'tip'}],
+  ['YOUR MODS',['THESE ARE YOUR MODS - UP TO 4. EACH BOX SHOWS THE MOD AND WHAT IT IS AT NOW.',
+    'THE FIRST 4 YOU INSTALL ARE YOURS FOR THE WHOLE RUN. ONCE ALL 4 ARE IN, NO NEW MODS ARE OFFERED - ONLY UPGRADES FOR THE ONES YOU HAVE.',
+    [['EVERY WEAPON AND MOD, AND WHAT EACH RARITY GIVES, IS UNDER',null],
+     ['UNLOCKS',menuColour('UNLOCKS')],['ON THE MENU.',null]]],'mods',A],
+  ['THE MAP',[pc?'HOLD TAB TO PEEK, OR CLICK THE MINIMAP TO KEEP THIS OPEN AND CLICK THE MAP TO CLOSE IT. THE GAME KEEPS RUNNING.'
+               :'TAP THE MINIMAP TO SEE THIS, AND TAP THE MAP TO CLOSE IT. THE GAME KEEPS RUNNING WHILE IT IS UP.',
+    'THE MAP IS 8 KM ACROSS WITH WALLS ALL ROUND, AND IT IS DIFFERENT EVERY RUN.',
+    'IT FILLS IN AS YOU FLY - THE DEBRIS YOU PASS SHOWS UP ON IT, AND SO DOES EVERY WRECK YOU FIND.',
+    'THE LITTLE SHIP IS YOU, AND BOSSES SHOW AS TINY SPRITES SO YOU CAN HUNT THEM DOWN.'],
+    'chartmap',{dock:'right',scene:'chart'}],
+  ['RUN INFO',['ACROSS THE TOP: YOUR BEST RUN, THIS RUN\'S TIME, YOUR KILLS AND THE DISTANCE YOU HAVE FLOWN.',
+    'UNDER THEM: BOSSES KILLED, ALIEN SPECIES UNLOCKED, SALVAGE - HOW MANY OF THE DROPPED GEMS YOU PICKED UP - AND HOW LONG UNTIL THE NEXT BOSS.',
+    'THE SAME NUMBERS ARE ON THE PAUSE SCREEN.'],
+    'chartinfo',{dock:'right',scene:'chart'}],
+  ['PAUSING',[pc?[['THE',null],['GEAR',TUT_BTNC],['(OR P / ESC) PAUSES THE GAME.',null]]
+               :[['THE',null],['GEAR',TUT_BTNC],['PAUSES THE GAME.',null]],
+    'SOUND: VOLUME FOR EVERYTHING, THE MUSIC AND THE GUNS.',
+    'GAMEPLAY: '+(fs?'FULL SCREEN, ':'')+'DAMAGE NUMBERS, THE CARD GUIDE, AND AUTO LEVEL - IT TAKES THE RAREST CARD FOR YOU SO A LEVEL NEVER STOPS THE GAME.',
+    'MAIN MENU AND RESTART RUN ASK BEFORE ENDING THE RUN.'],'gear',A],
+  ['LEADERBOARD',['THE BOARD RANKS RUNS BY KILLS, THEN BY TIME LASTED.',
+    [['THE',null],['INSANITY',C_CURSE],['MOD SENDS MORE ALIENS, TOUGHER AND FASTER, FOR MORE XP.',null]],
+    [['YOUR NAME AND RECOVERY CODE ARE IN',null],['SETTINGS',menuColour('SETTINGS')],
+     ['> PROFILE ON THE MENU. THE CODE GETS YOUR NAME BACK ON ANOTHER DEVICE - KEEP IT SECRET.',null]],
+    'CLIMB THE RANKS AND EARN YOUR PLACE IN THE VOID.'],null,A]
 ];}
+/* a menu button's own colour, so a word that names one matches it */
+function menuColour(lab){
+  for(var i=0;i<MENU_ITEMS.length;i++)if(MENU_ITEMS[i][0]===lab)return MENU_ITEMS[i][1];
+  return null;
+}
 /* Greedy wrap to a pixel width, measured with the real glyph advance rather
    than a character count, so a panel of any width breaks in the right place.
    A source line is a plain string, or a list of [text,colour] runs for the
@@ -8437,7 +9126,7 @@ function tutWrapLine(line,maxw){
   return out;
 }
 function tutBody(i){
-  var src=tutSteps()[i][1],out=[],j,k,w=tutPanel().w-20,ls;
+  var src=tutSteps()[i][1],out=[],j,k,w=tutDockW(tutSteps()[i][3].dock)-20,ls;
   for(j=0;j<src.length;j++){ls=tutWrapLine(src[j],w);
     for(k=0;k<ls.length;k++)out.push(ls[k]);}
   return out;
@@ -8456,72 +9145,60 @@ function drawTutLine(l,x,y,def){
   }
 }
 function tutStart(){
-  /* A real run at a real wave, with the level and the build the economy
-     actually produces by then, so every number the lesson points at is one
-     the game would really show you. */
-  tutQuiet=true;                  /* the whole setup is silent; see startWave */
-  jumpToWave(TUT_WAVE);
-  autoPlay=false;                 /* nobody is flying it; no pilot watermark */
-  launchT=0;uiT=0;warpT=0;        /* no flight in, no warp: the UI is in place */
-  bannerT=0;                      /* and no 'WAVE 14' shouting over the lesson */
+  /* A fresh run, stopped dead before it starts and dressed with a build, so
+     every bar and pane the lesson points at has something real in it. The
+     run is a test run - nothing it does can reach the leaderboard - and it
+     never leaves the TUT state, so nothing in it moves but the stars. */
+  tutQuiet=true;
+  reset();
+  testRun=true;autoPlay=false;
+  launchT=0;uiT=0;warpT=0;moveT=0;bannerT=0;
+  /* two guns and three mods: a free slot in each pane, so "four slots" is
+     something you can see rather than take on trust */
+  loadW=['mg','shotgun'];loadM=[];
+  grantUpgrade(upById('field'),0);
+  grantUpgrade(upById('pierce'),0);
+  grantUpgrade(upById('dmg'),0);grantUpgrade(upById('dmg'),1);
+  wupGrant('mg','fire',1);wupGrant('mg','crit',0);
+  ups=[];                          /* no popups for cards nobody picked */
+  hp=hpMax()-3;sh=Math.round(shMax()*0.6);
+  level=6;xpNeed=xpForLevel(level);xp=Math.round(xpNeed*0.62);
+  runT=74;
+  revealFog();                     /* the map step shows where you have been */
   tutPopulate();
-  /* The ship spends its first two seconds blinking, which in a still frame
-     means a one-in-two chance of no ship at all under the ring pointing at
-     it. The lesson is not a run; it gets no spawn protection either. */
-  invT=0;lvlInvT=0;respawnT=0;
-  /* A level may well have landed during the setup. Clear the screen it opened;
-     the tutorial deals its own cards for the card step. */
-  pendLv=0;lvlFlash=0;
+  invT=0;lvlInvT=0;respawnT=0;pendLv=0;lvlFlash=0;
   tutDeal();
   tutQuiet=false;
+  tutDocks=null;
   tutStep=0;tutT=TUT_FADE;ringFrom=null;ringT=0;state=TUT;
 }
-/* Built by name through the game's own alien constructor, so a tutorial
-   alien is the same object a real one is. Asking the spawner instead meant
-   taking whatever the wave-14 queue dealt, which is no way to point at a
-   drone. */
+/* Placed round the ship, clear of the panel across the top: to the sides
+   and below. Positions are from the ship, in metres. */
+var TUT_DEMO=[{k:'scout',x:-138,y:14},{k:'drone',x:132,y:-6},
+              {k:'scout',x:-78,y:108},{k:'scout',x:70,y:116},{k:'mite',x:165,y:62}];
+var TUT_GEMS=[[-40,44,9],[-26,56,6],[-52,62,6]];
 function tutPopulate(){
-  var i,d,t,half;
-  aliens=[];
+  var i,d,t,a,tg=null;
+  aliens=[];bullets=[];gems=[];missiles=[];
   for(i=0;i<TUT_DEMO.length;i++){
-    d=TUT_DEMO[i];t=TYPES[d.k];
-    if(!t)continue;
-    half=t.w/2;
-    aliens.push(newAlien(t,
-      Math.max(FX+half+2,Math.min(FR-half-2,FX+Math.round(FIELD_W*d.x))),
-      d.y,t.spd*curw.spd,rollAffixes(t)));
+    d=TUT_DEMO[i];t=TYPES[d.k];if(!t)continue;
+    a=newAlien(t,ship.x+d.x,ship.y+d.y-t.h/2,0,{sh:0,list:null,drp:0,regen:0,splits:0});
+    aliens.push(a);if(d.k==='drone')tg=a;
   }
-  /* two shots in the air, so the gun looks like it is firing rather than
-     jammed. {x,y} is all a bullet is. */
-  bullets=[{x:Math.round(ship.x),y:SHIP_Y-40},{x:Math.round(ship.x),y:SHIP_Y-96}];
+  for(i=0;i<TUT_GEMS.length;i++)dropGem(ship.x+TUT_GEMS[i][0],ship.y+TUT_GEMS[i][1],TUT_GEMS[i][2]);
+  /* the machine gun mid-burst at the drone, so the guns look like they fire */
+  if(tg){
+    aim=Math.atan2(tg.y+tg.t.h/2-ship.y,tg.x-ship.x);
+    for(i=1;i<=2;i++)shot(ship.x+Math.cos(aim)*(14+i*34),ship.y+Math.sin(aim)*(14+i*34),
+                          aim,BULLET_SPD,{w:'mg',id:'mg'});
+  }
 }
-/* Real cards off the real pool, but one of each rarity rather than whatever
-   the dice give. The step names the four rarities and says the rarer ones are
-   worth more, and a table of three commons - which is what luck at this stage
-   usually deals - shows that exactly not at all. Ascending down the table, so
-   the colours and the numbers climb together as the eye travels. */
+/* Three real cards, one of each kind the step talks about, climbing in
+   rarity down the table: a weapon install (always common), an upgrade for
+   a mod you have, and an upgrade for one of your guns. */
 function tutDeal(){
-  var list=shuffle(cardPool().filter(function(u){return !!u.vals;})).slice(0,CARDS),i,picked=[];
-  /* Order them so the printed percentages climb as well as the colours. Each
-     card shows its own stat's value at its own rarity, and those tables have
-     different scales - a RARE crit card prints +5% while a COMMON damage card
-     prints +6%, which lands directly under a line saying the rarer one gives
-     more. The deal is still three real cards at one of each rarity; only
-     which of them sits in which row is chosen, and only when an order exists
-     that reads correctly. */
-  var best=null,ord=[[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]],o,v,ok;
-  for(o=0;o<ord.length&&!best;o++){
-    ok=true;v=-1;
-    for(i=0;i<CARDS&&ok;i++){
-      var u=list[ord[o][i]],val=(u.kind==='once')?u.fixed:u.vals[Math.min(i,RARITY.length-1)];
-      if(val<=v)ok=false;else v=val;
-    }
-    if(ok)best=ord[o];
-  }
-  if(!best)best=ord[0];
-  for(i=0;i<list.length;i++)
-    picked.push({u:list[best[i]],r:Math.min(i,RARITY.length-1)});
-  choices=picked;luAnim=LU_ANIM;luT=0;
+  choices=[{u:wcard('missile'),r:0},{u:upById('dmg'),r:1},{u:wupCard('mg'),r:3,s:'fire'}];
+  luAnim=LU_ANIM;luT=0;
 }
 /* toMenu does the clearing, the music and the board reload. A hand-rolled
    version of it here would have been one list of things to forget behind the
@@ -8535,6 +9212,7 @@ function tutGo(d){
      fast NEXT NEXT the ring is still in flight, and starting the next move
      from the old target made it jump backwards first. */
   ringFrom=tutRing();
+  panelFrom=tutPanel();
   ringT=(n===0||tutStep===0)?0:TUT_RING;
   tutStep=n;tutT=TUT_FADE;
   if(d>0&&n===1)sfx.open();else sfx.pick();
@@ -8554,59 +9232,142 @@ var TUT_PINK='#ff5fbf', TUT_PINK_T='#ffd6f0';
    flat green for a while, which was a colour the row has never been. */
 function tutGpCol(){return rowStyle('GAMEPLAY').c;}
 var TUT_PAD=6, TUT_H=122, TUT_BTN=22, TUT_LINE=9;
-function tutPanel(){return {x:FX+TUT_PAD,y:HUD_H+TUT_PAD,
-                            w:FIELD_W-TUT_PAD*2,h:TUT_H};}
-function tutBelow(){var p=tutPanel();return p.y+p.h+8;}
-function tutNextRect(){var p=tutPanel();
-  return {x:p.x+p.w-96,y:p.y+p.h-8-TUT_BTN,w:88,h:TUT_BTN};}
-function tutBackRect(){var p=tutPanel();
-  return {x:p.x+8,y:p.y+p.h-8-TUT_BTN,w:66,h:TUT_BTN};}
-function tutSkipRect(){var p=tutPanel();
-  return {x:p.x+Math.round((p.w-56)/2),y:p.y+p.h-8-TUT_BTN,w:56,h:TUT_BTN};}
-/* The cards sit high, above the ship, at the live screen's own width so a
-   card reads here exactly as it will when it matters. */
-function tutCardRect(i){var r=cardRect(0);
-  return {x:r.x,y:tutBelow()+i*(r.h+4),w:r.w,h:r.h};}
-/* the row of hearts in the HUD, for the step about lives */
-function heartRowRect(){
-  var y=Math.round((HUD_PURPLE_H-HEART_HT)/2);
-  return {x:heartsLeft()-4,y:y-3,w:(HEART_X+HEART_W)-heartsLeft()+8,h:HEART_HT+6};
+/* The panel goes wherever it covers least of what the step is about. In the
+   middle of the field it is the field's width; beside the level-up cards or
+   the map it stands tall in the margin they leave. A centred panel is never
+   shorter than TUT_H, so steps that share a place keep their buttons under
+   the cursor; it only grows for a step that has more to say. */
+function tutDockW(dock){
+  if(dock==='left')return Math.min(230,cardsL()-12);
+  if(dock==='right')return Math.min(230,W-tutRightX()-6);
+  return FIELD_W-TUT_PAD*2;
 }
+/* the right-hand panel starts clear of the cards and of the map both */
+function tutRightX(){var c=chartRect();return Math.max(cardsR(),c.x+c.w+4)+8;}
+function tutContentH(i){return 23+tutBody(i).length*TUT_LINE+6+TUT_BTN+8;}
+function tutDockRect(dock,h,below){
+  var w=tutDockW(dock);
+  if(dock==='left'||dock==='right'){
+    var y=below?HUD_H+5+INFO_H+8:HUD_H+TUT_PAD;
+    return {x:dock==='left'?cardsL()-8-w:tutRightX(),y:y,w:w,h:Math.min(h,H-18-y)};
+  }
+  h=Math.max(TUT_H,h);
+  return {x:FX+TUT_PAD,w:w,h:h,
+          y:dock==='bottom'?H-20-h:(dock==='mid'?Math.round((H-h)/2):HUD_H+TUT_PAD)};
+}
+function rectOver(a,b){
+  var w=Math.min(a.x+a.w,b.x+b.w)-Math.max(a.x,b.x),
+      h=Math.min(a.y+a.h,b.y+b.h)-Math.max(a.y,b.y);
+  return (w>0&&h>0)?w*h:0;
+}
+/* Where each step's panel sits. It stays where it was unless staying would
+   cover what the new step points at - only then does it move, to the top
+   of the field if that is clear, else the bottom, else the middle. The
+   screens that fill the middle (the level-up cards, the map) stand it in
+   the right-hand margin instead. The ship only counts when it is the thing
+   being pointed at.
+   Worked out once for the whole lesson, front to back, because each step's
+   place depends on the one before it - and the run behind the lesson is
+   frozen, so nothing it depends on changes while it is open. */
+var tutDocks=null;
+function tutPlaceAll(){
+  var key=W+'|'+H+'|'+hasMouse();
+  if(tutDocks&&tutDocks.key===key)return tutDocks.r;
+  var st=tutSteps(),out=[],prev='top',i,j,k,o,h,tg,c,sc,best,bs,order;
+  for(i=0;i<st.length;i++){
+    o=st[i][3]||{dock:'auto'};h=tutContentH(i);
+    if(o.dock!=='auto'){out.push({d:o.dock,r:tutDockRect(o.dock,h,o.scene==='chart')});prev=o.dock;continue;}
+    tg=tutTargetFor(i)||[];
+    order=(prev==='top'||prev==='bottom'||prev==='mid')?[prev,'top','bottom','mid']:['top','bottom','mid'];
+    best=null;bs=1e18;
+    for(k=0;k<order.length;k++){
+      c=tutDockRect(order[k],h);sc=0;
+      for(j=0;j<tg.length;j++)sc+=rectOver(c,{x:tg[j].x-3,y:tg[j].y-3,w:tg[j].w+6,h:tg[j].h+6});
+      if(sc<bs){bs=sc;best={d:order[k],r:c};}
+      if(sc===0)break;                      /* first clear place wins */
+    }
+    out.push(best);prev=best.d;
+  }
+  tutDocks={key:key,r:out};
+  return out;
+}
+function tutPanelFor(i){
+  if(i<0)return tutDockRect('top',TUT_H);           /* the title card */
+  return tutPlaceAll()[i].r;
+}
+/* The panel as drawn: sliding from where it was to where this step wants
+   it, on the same clock and the same easing as the ring. */
+var panelFrom=null;
+function tutPanel(){
+  var to=tutPanelFor(tutStep-1);
+  if(ringT<=0||!panelFrom)return to;
+  var e=easeIO(ringP()),f=panelFrom;
+  return {x:Math.round(f.x+(to.x-f.x)*e),y:Math.round(f.y+(to.y-f.y)*e),
+          w:Math.round(f.w+(to.w-f.w)*e),h:Math.round(f.h+(to.h-f.h)*e)};
+}
+/* The buttons shrink with a narrow panel, so all three still fit a row. */
+function tutBtnW(){var w=tutPanel().w;
+  return {b:Math.min(66,Math.floor((w-16)*0.3)),n:Math.min(88,Math.floor((w-16)*0.36))};}
+function tutNextRect(){var p=tutPanel(),bw=tutBtnW();
+  return {x:p.x+p.w-8-bw.n,y:p.y+p.h-8-TUT_BTN,w:bw.n,h:TUT_BTN};}
+function tutBackRect(){var p=tutPanel(),bw=tutBtnW();
+  return {x:p.x+8,y:p.y+p.h-8-TUT_BTN,w:bw.b,h:TUT_BTN};}
+function tutSkipRect(){var p=tutPanel();
+  return {x:p.x+Math.round((p.w-44)/2),y:p.y+p.h-8-TUT_BTN,w:44,h:TUT_BTN};}
+/* the run's readout band and one cell of it, as drawRunInfo lays it out */
+function infoBandRect(){var w=infoWide();
+  return {x:Math.round(W/2-w/2),y:HUD_H+5,w:w,h:INFO_H};}
+function infoCellRect(n){var b=infoBandRect(),cw=b.w/4;
+  return {x:Math.round(b.x+cw*(n%4)),y:b.y-3+INFO_ROW*Math.floor(n/4),w:Math.round(cw),h:INFO_ROW};}
 /* What the current step is pointing at. Null on the title card. */
 /* A list of rects, not one: the last step points at the records column AND
    at the score, which are at opposite corners - a single box round both would
    be a box round the whole screen. Everything downstream takes a list. */
-function tutTarget(){
-  if(tutStep<1)return null;
-  var k=tutSteps()[tutStep-1][2],i,r,x0,y0,x1,y1;
-  if(k==='board'){r=tallyPanel();
-    return [{x:r.x-4,y:r.y-7,w:r.w+8,h:r.h+12},scoreTxtRect()];}
-  if(k==='ship')return [{x:Math.round(ship.x)-16,y:SHIP_Y-6,w:32,h:34}];
-  if(k==='field')return [{x:FX+2,y:tutBelow()-4,w:FIELD_W-4,h:H-tutBelow()-2}];
-  if(k==='drone'){
-    for(i=0;i<aliens.length;i++)if(aliens[i].t.key==='drone'){
-      var a=aliens[i];
-      return [{x:Math.round(a.x-a.t.w/2)-5,y:Math.round(a.y)-5,
-              w:a.t.w+10,h:a.t.h+10}];
-    }
-    /* nothing to point at: fall back to the field rather than no ring at all */
-    return [{x:FX+2,y:tutBelow()-4,w:FIELD_W-4,h:H-tutBelow()-2}];
-  }
-  if(k==='xp')return [{x:FX,y:13,w:FIELD_W,h:18}];
-  if(k==='lives')return [heartRowRect()];
+function tutTarget(){return tutStep<1?null:tutTargetFor(tutStep-1);}
+function tutTargetFor(n){
+  var k=tutSteps()[n][2],i,r,x0,y0,x1,y1,a,ox=camOX(),oy=camOY(),
+      sx=shipPX()+ox,sy=shipPY()+oy,R=runBarRects();
+  function pad(q,p){return {x:q.x-p,y:q.y-p,w:q.w+p*2,h:q.h+p*2};}
+  if(k==='ship')return [{x:sx-20,y:sy-20,w:40,h:40}];
+  if(k==='aliens'){var o=[];
+    for(i=0;i<aliens.length;i++){a=aliens[i];
+      o.push({x:Math.round(a.x)+ox-Math.round(a.t.w/2)-4,y:Math.round(a.y)+oy-4,
+              w:a.t.w+8,h:a.t.h+8});}
+    return o.length?o:null;}
+  if(k==='hull')return [{x:R.x-4,y:R.hy-3,w:R.rw+60,h:RH_H+6}];
+  if(k==='field')return [{x:R.x-4,y:R.sy-4,w:R.rw+60,h:9},{x:sx-20,y:sy-20,w:40,h:40}];
+  if(k==='xp'){var g=[];
+    for(i=0;i<gems.length;i++)
+      g.push({x:Math.round(gems[i].x)+ox-6,y:Math.round(gems[i].y)+oy-6,w:12,h:12});
+    g.push({x:2,y:H-17,w:W-4,h:16});
+    return g;}
+  if(k==='clock'){var ct=clockTxt(runT),cw=txtW(ct);
+    return [{x:Math.round(W/2-cw/2)-5,y:1,w:cw+10,h:FH+9}];}
+  if(k==='buttons')return [pad(MM,3),pad(gearRect(),3)];
+  if(k==='gear')return [pad(gearRect(),3)];
+  if(k==='lucards'){
+    x0=1e9;y0=1e9;x1=-1e9;y1=-1e9;
+    for(i=0;i<choices.length;i++){r=cardRect(i);
+      x0=Math.min(x0,r.x);y0=Math.min(y0,r.y);
+      x1=Math.max(x1,r.x+r.w);y1=Math.max(y1,r.y+r.h);}
+    return [{x:x0-4,y:y0-4,w:x1-x0+8,h:y1-y0+8}];}
+  if(k==='lucard3')return [pad(cardRect(choices.length-1),4)];
+  if(k==='lubtns')return [pad(luBtnRect(0),3),pad(luBtnRect(1),3)];
   if(k==='stats'){r=statPanel();
     /* padded outward: the readouts are right-aligned to this panel's right
        edge, so a ring drawn exactly on it runs through the last letter of
        every label */
     return [{x:r.x-4,y:r.y-7,w:r.w+8,h:r.h+12}];}
-  if(k==='wave')return [waveTxtRect()];
-  if(k==='cards'){
-    x0=1e9;y0=1e9;x1=-1e9;y1=-1e9;
-    for(i=0;i<choices.length;i++){r=tutCardRect(i);
-      x0=Math.min(x0,r.x);y0=Math.min(y0,r.y);
-      x1=Math.max(x1,r.x+r.w);y1=Math.max(y1,r.y+r.h);}
-    return [{x:x0-4,y:y0-4,w:x1-x0+8,h:y1-y0+8}];
-  }
+  if(k==='statsA'||k==='statsB'){r=statPanel();
+    var a0=k==='statsA'?0:7,a1=k==='statsA'?6:READ_SLOTS-1;
+    return [{x:r.x-4,y:readSlotY(a0)-4,w:r.w+8,h:readSlotY(a1)-readSlotY(a0)+READ_TALL+4}];}
+  if(k==='weapons'||k==='mods'){var pn=k==='mods'?1:0,
+      t0=loBoxRect(pn,0),t3=loBoxRect(pn,3),L=loadoutRect();
+    return [{x:L.x-5,y:t0.y-LO_HEAD-4,w:L.w+10,h:t3.y+t3.h-(t0.y-LO_HEAD)+8}];}
+  if(k==='tip'){var bx=loBoxRect(0,0);
+    return [pad(bx,3),pad(wTipRect('mg',bx),3)];}
+  if(k==='chartmap')return [pad(chartRect(),4)];
+  if(k==='chartinfo')return [pad(infoBandRect(),4)];
   return null;
 }
 /* The ring travels between steps instead of cutting: it grows or shrinks out
@@ -8634,15 +9395,13 @@ function drawTutorial(){
   /* The card step dims the run and puts the cards up, the way a level really
      does. Every other step leaves the run picture alone - it is the thing
      being explained. */
-  if(step&&step[2]==='cards'){
-    /* The FIELD only, not the whole canvas. This step's own words send you to
-       the stats column down the left, so dimming it along with everything
-       else hid the thing being pointed at. The margins stay lit; the cards
-       still get their dark backdrop. */
-    ctx.fillStyle='rgba(5,4,12,0.86)';ctx.fillRect(FX,0,FIELD_W,H);
-    drawHud();
-    for(i=0;i<choices.length;i++)drawCardFace(tutCardRect(i),choices[i],i,1);
-  }
+  /* The real screens, drawn by their own code, so the lesson shows exactly
+     what a run will. The level-up screen dims the field the way it does for
+     real and the build columns are put back on top, as they are then. */
+  var scene=step&&step[3]?step[3].scene:null;
+  if(scene==='levelup'){drawLevelUp();drawStatColumn();drawLoadout();}
+  else if(scene==='chart')drawChartOverlay();
+  else if(scene==='tip')drawWTip('mg',loBoxRect(0,0));
   /* The ring round whatever is being talked about, breathing hard enough to
      find from across the screen. It used to sit between 0.10 and 0.80, which
      read as a faint shimmer; this reaches full brightness on every beat. */
@@ -8657,6 +9416,11 @@ function drawTutorial(){
     ctx.globalAlpha=1;
   }
   var p=tutPanel();
+  /* While the panel is still travelling to a new place its words wait, and
+     fade in once it lands - drawn into a panel that is still growing, a
+     long step's text spilled out of the bottom of it. */
+  if(ringT>0&&panelFrom){var pt=tutPanelFor(tutStep-1);
+    if(pt.x!==panelFrom.x||pt.y!==panelFrom.y||pt.w!==panelFrom.w||pt.h!==panelFrom.h)tutT=TUT_FADE;}
   panel(p,'#5cff5c');
   var fa=tutT>0?1-tutT/TUT_FADE:1;
   if(title){
@@ -8672,6 +9436,7 @@ function drawTutorial(){
   }
   txt(step[0],p.x+10,p.y+9,'#5cff5c');
   var cnt=tutStep+'/'+st.length;
+  if(txtW(step[0])+txtW(cnt)+24>p.w)cnt='';     /* a narrow panel keeps the heading */
   txt(cnt,p.x+p.w-10-txtW(cnt),p.y+9,'#3f6490');
   /* Heading and body ease in on a step change; the panel itself and its
      buttons stay put, so the furniture never blinks. */
@@ -9000,6 +9765,7 @@ function render(){
     drawBullets();
     drawWall();
     drawDebris();
+    drawWrecks();
     drawGems();
     drawAliens();drawRocks();
     for(var p=0;p<parts.length;p++){
@@ -9013,7 +9779,7 @@ function render(){
     drawHeals();drawDmgNums();
     /* not while launching: the flying ship IS the ship until it lands, and
        two of them on screen at once is worse than none */
-    if((state===PLAY||state===LEVELUP||state===SETTINGS||state===TUT)&&!launching()){
+    if((state===PLAY||state===LEVELUP||state===SETTINGS||state===TUT||state===SALV)&&!launching()){
       drawShip();drawShield();
     }
     ctx.restore();                     /* back to screen coordinates */
@@ -9028,8 +9794,7 @@ function render(){
        that now spans the canvas they sat stranded in the middle of it. The
        tutorial is the one caller left: its steps point AT that bar's parts
        by name, so it keeps the bar until the tutorial itself is redone. */
-    if(state===TUT)drawHud();
-    else drawRunHud();
+    drawRunHud();
     drawStick();
     if(runAl<1)ctx.globalAlpha=runAl;
     /* The columns used to be drawn here, in the margins, before the screens
@@ -9071,6 +9836,7 @@ function render(){
      sit INSIDE the block above, which meant the test for "is there a run
      behind this" also decided whether the screen itself got drawn. */
   if(state===LEVELUP)drawLevelUp();
+  if(state===SALV)drawSalvage();
   if(state===SETTINGS)drawSettings();
   drawReadouts();
 
@@ -9276,6 +10042,36 @@ window.__E={s:function(){return{state:state,PLAY:PLAY,wi:wi,level:level,secs:run
     (function f(){aliens=aliens.filter(function(a){if(a.__dummy){a.spd=0;}return a.__dummy;});
       rocks=[];
       window.__od=requestAnimationFrame(f);})();return 1;},
+  wrecks:function(){return {n:wrecks.length,done:salvDone,salvW:salvW?salvW.id:null,state:state,
+    list:wrecks.map(function(w){return {id:w.id,x:w.x,y:w.y,prog:+w.prog.toFixed(2),done:w.done,seen:w.seen,
+      d:Math.round(Math.hypot(w.x-ship.x,w.y-ship.y))};}),
+    choices:salvChoices?salvChoices.map(function(c){return [c.u.id,salvValue(c.u),salvDetail(c.u)];}):null};},
+  wreckGo:function(i,dx,dy){var w=wrecks[i];if(!w)return null;ship.x=w.x+(dx||0);ship.y=w.y+(dy||0);
+    cam.x=ship.x;cam.y=ship.y;vel.x=0;vel.y=0;return [ship.x,ship.y];},
+  salvOpen:function(){openSalvage();return state;},
+  /* n fresh maps' worth of wrecks: how many, how far apart, how far out */
+  wreckGen:function(n){var keepS=mapSeed,keepW=wrecks,keepD=salvDone,o={counts:{},minGap:1e9,minStart:1e9,maxEdge:0,n:n},i,j,k;
+    for(i=0;i<n;i++){mapSeed=1+Math.floor(Math.random()*1e9);makeWrecks();
+      o.counts[wrecks.length]=(o.counts[wrecks.length]||0)+1;
+      for(j=0;j<wrecks.length;j++){
+        o.minStart=Math.min(o.minStart,Math.hypot(wrecks[j].x,wrecks[j].y));
+        o.maxEdge=Math.max(o.maxEdge,Math.abs(wrecks[j].x),Math.abs(wrecks[j].y));
+        for(k=j+1;k<wrecks.length;k++)o.minGap=Math.min(o.minGap,Math.hypot(wrecks[j].x-wrecks[k].x,wrecks[j].y-wrecks[k].y));}}
+    mapSeed=keepS;wrecks=keepW;salvDone=keepD;
+    o.minGap=Math.round(o.minGap);o.minStart=Math.round(o.minStart);return o;},
+  salvDeal:function(ids){salvChoices=ids.map(function(id){return {u:upById(id),r:SALV_R};});
+    state=SALV;salvLock=0;salvAnim=LU_ANIM;return state;},
+  salvHands:function(n){var o={n:n,card:{},dup:0,pool:salvPool().map(function(u){return u.id;})},i,j,h,seen;
+    for(i=0;i<n;i++){h=shuffle(salvPool()).slice(0,3);seen={};
+      for(j=0;j<h.length;j++){if(seen[h[j].id])o.dup++;seen[h[j].id]=1;o.card[h[j].id]=(o.card[h[j].id]||0)+1;}}
+    return o;},
+  /* the lesson: where it is, and how many wrapped lines each step takes */
+  tut:function(){return {state:state,step:tutStep,n:tutSteps().length,
+    steps:tutSteps().map(function(x,i){var P=tutPanelFor(i),T=tutTargetFor(i)||[],ov=0,j;
+      for(j=0;j<T.length;j++)ov+=rectOver(P,T[j]);
+      return {t:x[0],dock:(x[3]||{}).dock,lines:tutBody(i).length,panel:P,
+              fits:tutContentH(i)<=P.h,onScreen:P.x>=0&&P.y>=0&&P.x+P.w<=W&&P.y+P.h<=H,
+              covers:ov};})};},
   /* is the straight line from the ship to a point clear of debris */
   losTo:function(dx,dy){return losClear(ship.x+dx,ship.y+dy);},
   dummyHits:function(){return aliens.filter(function(a){return a.__dummy;})
@@ -9344,6 +10140,10 @@ window.__E={s:function(){return{state:state,PLAY:PLAY,wi:wi,level:level,secs:run
         o.card[c.u.id]=(o.card[c.u.id]||0)+1;
         if(!o.cardRar[c.u.id])o.cardRar[c.u.id]=[0,0,0,0];o.cardRar[c.u.id][c.r]++;
         if(c.u.kind==='wup'){o.wup[c.r]++;
+          if(!o.dbl)o.dbl=[0,0,0,0];if(c.s2)o.dbl[c.r]++;
+          if(c.s2===c.s)o.same=(o.same||0)+1;
+          if(c.u.wid==='missile'&&(c.s==='pierce'||c.s2==='pierce'))o.mpierce=(o.mpierce||0)+1;
+          if(c.s2){if(!o.s2)o.s2={};var kk=c.u.wid+':'+c.s2;o.s2[kk]=(o.s2[kk]||0)+1;}
           if(!o.wstat[c.u.wid])o.wstat[c.u.wid]={};
           o.wstat[c.u.wid][c.s]=(o.wstat[c.u.wid][c.s]||0)+1;}
         else if(!isInstall(c.u)&&c.u.kind!=='filler')o.mod[c.r]++;
@@ -9587,6 +10387,15 @@ window.__E={s:function(){return{state:state,PLAY:PLAY,wi:wi,level:level,secs:run
   sendBoss:function(){bossT=0.01;return bossSeen;},
   god:function(){invT=1e9;return invT;},
   ai:function(on){autoPlay=!!on;return autoPlay;},
+  /* which of these salvage parts the bot would take - read only */
+  botPick:function(ids){var ch=ids.map(function(id){return {u:upById(id),r:SALV_R};});
+    return ids[botSalvPick(ch)];},
+  /* what the bot is weighing this frame - read only */
+  botDbg:function(){var i,near=0,gn=0;
+    for(i=0;i<aliens.length;i++)if(Math.hypot(ship.x-aliens[i].x,ship.y-(aliens[i].y+aliens[i].t.h/2))<=BOT_SEE)near++;
+    for(i=0;i<gems.length;i++)if(Math.hypot(gems[i].x-ship.x,gems[i].y-ship.y)<BOT_GEM)gn++;
+    return {near:near,gems:gn,aliens:aliens.length,x:Math.round(ship.x),y:Math.round(ship.y),
+      ex:botEx?[Math.round(botEx.x),Math.round(botEx.y)]:null,hold:!!(salvW&&!salvW.done)};},
   give:function(id,r){var u=upById(id);if(!u)return null;grantUpgrade(u,r||0);
     return {pick:upPick,thrust:upThrust,hull:upHull,field:upField,
             reach:Math.round(pickR()),top:Math.round(shipTop()),
@@ -9598,7 +10407,7 @@ window.__E={s:function(){return{state:state,PLAY:PLAY,wi:wi,level:level,secs:run
   geom:function(){
     var sp=statPanel(),tp=tallyPanel(),ys=[],i;
     for(i=0;i<READ_SLOTS;i++)ys.push(readSlotY(i));
-    return {W:W,H:H,FX:FX,FR:FR,stat:sp,tally:tp,slots:ys,gear:GEAR,
+    return {W:W,H:H,FX:FX,FR:FR,stat:sp,tally:tp,slots:ys,gear:gearRect(),mm:MM,
             page:setPage,
             rows:statList().map(function(r){
               return {name:r[0],val:r[1],col:r[2],built:!!r[3],
@@ -9608,8 +10417,8 @@ window.__E={s:function(){return{state:state,PLAY:PLAY,wi:wi,level:level,secs:run
   cards:function(){pendLv=Math.max(1,pendLv);openLevelUp();return state;},
   deal:function(ids,rs){var i,u,p=[],m;
     for(i=0;i<ids.length;i++){
-      m=/^wu_([a-z]+):([a-z]+)$/.exec(ids[i]);
-      if(m){p.push({u:wupCard(m[1]),r:(rs&&rs[i])||0,s:m[2]});continue;}
+      m=/^wu_([a-z]+):([a-z]+)(?:\+([a-z]+))?$/.exec(ids[i]);
+      if(m){p.push({u:wupCard(m[1]),r:(rs&&rs[i])||0,s:m[2],s2:m[3]||undefined});continue;}
       u=upById(ids[i]);if(!u&&/^w_/.test(ids[i]))u=wcard(ids[i].slice(2));
       if(u)p.push({u:u,r:(rs&&rs[i])||0});}
     choices=p;state=LEVELUP;lvlLock=0;luAnim=1;luT=1;
@@ -9689,14 +10498,14 @@ window.__E={s:function(){return{state:state,PLAY:PLAY,wi:wi,level:level,secs:run
 /* Everything above that can change a run marks it as touched. The few that
    only READ are left alone, so looking does not cost a run its place. */
 (function(){
-  var readOnly={s:1,map:1,chart:1,deck:1,mix:1,curve:1,wpn:1,near:1,kills:1,lu:1,
+  var readOnly={s:1,botDbg:1,botPick:1,map:1,chart:1,deck:1,mix:1,curve:1,wpn:1,near:1,kills:1,lu:1,
                 luBtns:1,bosses:1,head:1,shotLogGet:1,dummyHits:1,dummyHp:1,curseStats:1,
-                wstat:1,wtip:1,dealt:1,losTo:1};
+                wstat:1,wtip:1,dealt:1,losTo:1,tut:1,wrecks:1};
   Object.keys(window.__E).forEach(function(k){
     var f=window.__E[k];
     if(typeof f!=='function'||readOnly[k])return;
     window.__E[k]=function(){
-      if(state===PLAY||state===LEVELUP||state===SETTINGS)probed=true;
+      if(state===PLAY||state===LEVELUP||state===SETTINGS||state===SALV)probed=true;
       return f.apply(this,arguments);
     };
   });
