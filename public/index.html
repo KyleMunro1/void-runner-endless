@@ -104,21 +104,27 @@ canvas{image-rendering:pixelated;image-rendering:crisp-edges;background:#05040c;
    sides.
    Clamped: below 640 the margins stop fitting their columns, and past 880
    they stop being columns and start being deserts, so very tall or very wide
-   windows letterbox rather than deform. Read once, at load, because every
-   position in the game is derived from W on the lines below this one. */
+   windows letterbox rather than deform.
+   It used to be read once, at load, and never again - so a phone that opened
+   the game upright and was then turned sideways kept the portrait answer,
+   which clamps to 640, and played 16:9 in the middle of a 2.2:1 screen with a
+   bar down each side. fit() now asks again whenever the window changes and
+   applyW moves everything that was laid out from W at load. */
 var H=360;
+function wFor(vw,vh){
+  if(!vw||!vh||vh<80)return 640;
+  var want=Math.round(H*vw/vh);
+  if(!isFinite(want))return 640;
+  if(want%2)want++;                    /* even, so W/2 lands on a whole pixel */
+  return Math.max(640,Math.min(880,want));
+}
 var W=(function(){
   var vw,vh;
   try{
     vw=(window.visualViewport&&window.visualViewport.width)||window.innerWidth;
     vh=(window.visualViewport&&window.visualViewport.height)||window.innerHeight;
   }catch(e){}
-  if(!vw||!vh)return 640;
-  if(vh<80)return 640;
-  var want=Math.round(H*vw/vh);
-  if(!isFinite(want))return 640;
-  if(want%2)want++;                    /* even, so W/2 lands on a whole pixel */
-  return Math.max(640,Math.min(880,want));
+  return wFor(vw,vh);
 })();
 var REF_H=352, VS=H/REF_H;
 /* The same idea for sideways motion, which never needed it while the field
@@ -209,7 +215,7 @@ ctx.imageSmoothingEnabled=false;ctx.textBaseline='top';
    the screen real estate. The old code floored unconditionally, which turned
    a 1.47x phone fit into 1x and left the game tiny. */
 /* The last viewport height measured with no keyboard over it. */
-var lastFreeH=0;
+var lastFreeH=0,lastFreeW=0;
 function fit(){
   var vw=(window.visualViewport&&window.visualViewport.width)||window.innerWidth;
   var vh=(window.visualViewport&&window.visualViewport.height)||window.innerHeight;
@@ -218,12 +224,18 @@ function fit(){
      RECOVER and CANCEL were then far too small to hit. While a field is open
      the canvas keeps the size it had before the keyboard appeared, and the
      keyboard simply covers the bottom of it. */
-  var typing=(askName===true&&promptMode!=='show');
+  /* A keyboard only ever takes height. If the WIDTH has changed too, this is
+     the phone being turned with the name box open, and the old height must
+     not be held onto - it was the other way up. */
+  var typing=(askName===true&&promptMode!=='show'&&lastFreeW>0&&Math.abs(vw-lastFreeW)<2);
   if(typing){ if(lastFreeH)vh=Math.max(vh,lastFreeH); }
-  else lastFreeH=vh;
+  else {lastFreeH=vh;lastFreeW=vw;}
   /* no slack margin: the shape already matches this box, so any margin here
      is a black bar the player can see */
   var avW=Math.max(80,vw),avH=Math.max(80,vh);
+  /* The window's shape may have changed - turned sideways, resized, gone
+     fullscreen. Not while typing: the keyboard is not a new window shape. */
+  if(!typing){var nw=wFor(avW,avH);if(nw!==W)applyW(nw);}
   var s=Math.min(avW/W,avH/H);
   var si=Math.floor(s);
   if(si>=1&&si/s>=0.97)s=si;                 /* crisp only when it is nearly free */
@@ -232,7 +244,31 @@ function fit(){
   box.style.width=(W*SS)+'px';
   box.style.height=(H*SS)+'px';
   box.style.transform='translate(-50%,-50%) scale('+(s/SS)+')';
+  /* The glow round the canvas is for a real letterbox - a window too tall or
+     too wide for the clamps. When the canvas meets the edges there is no
+     margin for it to sit in, and the fraction of a pixel left over by
+     rounding showed it as a thin blue edge, so it goes. */
+  var gx=avW-W*s,gy=avH-H*s;
+  cv.style.boxShadow=(gx>6||gy>6)?'':'none';
   placeNameInput();
+}
+/* Everything that was positioned from W when the page loaded, moved to a new
+   W. All the rest of the layout is worked out from W as it is drawn, so it
+   follows by itself. The world - the ship, the aliens, the map - is in world
+   coordinates and does not move at all; only the window onto it is wider. */
+function applyW(nw){
+  if(typeof GEAR!=='object'||!GEAR)return;   /* still loading: W is current */
+  var ow=W,i;W=nw;
+  UI_X=Math.round((W-UI_W)/2);
+  FX=Math.round((W-FIELD_W)/2);FR=FX+FIELD_W;FCX=FX+Math.round(FIELD_W/2);
+  LB_X=W-LB_PAD-LB_W;MENU_CX=Math.round(W/2);
+  MENU_GAP=LB_X-(MENU_CX+Math.round(MENU_W/2));
+  HEART_RIGHT=FR-33;HEART_X=HEART_RIGHT-HEART_W;
+  GEAR.x=W-LB_PAD-30;CHARTB.x=W-LB_PAD-64;FSB.x=W-LB_PAD-98;
+  for(i=0;i<stars.length;i++)stars[i].x=stars[i].x*W/ow;
+  /* resizing the canvas clears it and its drawing state with it */
+  cv.width=W*SS;cv.height=H*SS;ctx.setTransform(SS,0,0,SS,0,0);
+  ctx.imageSmoothingEnabled=false;ctx.textBaseline='top';
 }
 window.addEventListener('resize',fit);
 window.addEventListener('orientationchange',function(){setTimeout(fit,120);});
@@ -1411,12 +1447,13 @@ function hasMouse(){
   catch(e){return false;}
 }
 try{var _al=localStorage.getItem('vr_auto');if(_al!==null)autoLevel=(_al==='1');}catch(e){}
-function fireGap(){return 1/(FIRE_RATE*upFire);}
+/* the machine gun's: it keeps the old names because it was the only gun */
+function fireGap(){return 1/(FIRE_RATE*wFire('mg'));}
 function bulletDmg(){return DMG*upDmg;}
 function pct(m){return Math.round((m-1)*100);}
 
 /* ================= waves ================= */
-var VERSION='V2.115';
+var VERSION='V2.123';
 var MAXWAVE=100;
 /* Difficulty is carried by HP, speed, concurrency and spawn rate rather than
    by ever-longer waves, so a late wave is savage but still finishes. */
@@ -1586,9 +1623,18 @@ var UPGRADES=[
   /* Thorns. Spikes on the hull: whatever rams you hits them first, and
      anything still pressed against you while you are briefly untouchable
      after a hit keeps getting spiked. The first card fits the frame. */
-  {id:'frame', name:'DEFENSIVE FRAME',kind:'mult',vals:[10,18,28,45],w:7}
+  {id:'frame', name:'DEFENSIVE FRAME',kind:'mult',vals:[10,18,28,45],w:7},
+  /* How many aliens one shot goes THROUGH before it stops: 1 means it hits
+     one, carries on, and is spent on the second. Whole aliens, not a
+     percentage, so the card prints +1, not +1%. The machine gun, the shotgun
+     and the sniper all start at 0 and all read it; missiles do not - they
+     burst on the first thing they touch, which is the point of them. Rock
+     stops every shot whatever its pierce, as it always has. */
+  {id:'pierce',name:'PIERCE',        kind:'add', vals:[1,2,3,5],    w:7}
 ];
-var upCurse=0,upFrame=0;
+var upCurse=0,upFrame=0,upPierce=0;
+/* the cards whose numbers are a count, not a percentage */
+function upUnit(id){return id==='pierce'?'':'%';}
 /* how hard the insanity mod is pushing, as a fraction: 0.35 is +35% */
 function curse(){return upCurse/100;}
 function curseMul(){return 1+curse();}
@@ -1703,6 +1749,7 @@ var FIELD_INSTALL_R=0;
 function rarityFor(u){
   if(u.kind==='once')return u.fixed;
   if(u.kind==='weapon'||u.kind==='filler')return 0;
+  if(u.kind==='wup')return rollRarity();     /* the gun is already fitted */
   if(loadM.indexOf(u.id)<0)return 0;
   return rollRarity();
 }
@@ -2311,10 +2358,12 @@ function shuffle(a){
      - a card for every weapon you have not fitted, while a weapon slot is free;
      - a card for every mod you have not installed, while a mod slot is free;
      - a card for every mod you HAVE installed, unless it is at its ceiling.
+     - a card for every weapon you HAVE fitted: its upgrade card, with the
+       stat on it rolled when it is dealt.
    Once all four mods are in, the installs are gone and every card you are
-   dealt improves something you chose. Weapons have no upgrades yet, so once
-   one is fitted its card simply leaves. All equally likely - one card, one
-   ticket - which is what the odds audit checks. */
+   dealt improves something you chose. All equally likely - one card, one
+   ticket, a weapon's upgrade card included - which is what the odds audit
+   checks. */
 /* built on first use: WEAPONS is defined further down the file */
 var WCARDS={};
 function wcard(id){
@@ -2334,6 +2383,9 @@ function cardPool(){
   var pool=[],i,u,owned;
   if(loadW.length<WSLOTS)
     for(i=0;i<W_ORDER.length;i++)if(!hasW(W_ORDER[i]))pool.push(wcard(W_ORDER[i]));
+  /* fitted guns: one upgrade card each, never at a ceiling - fire rate,
+     damage and crit damage have none, so a gun always has something left */
+  for(i=0;i<loadW.length;i++)pool.push(wupCard(loadW[i]));
   for(i=0;i<UPGRADES.length;i++){
     u=UPGRADES[i];
     if(u.off||u.kind==='once')continue;
@@ -2345,7 +2397,16 @@ function cardPool(){
   return pool;
 }
 function isInstall(u){
-  return u.kind==='weapon'||(u.kind!=='filler'&&u.kind!=='once'&&loadM.indexOf(u.id)<0);
+  return u.kind==='weapon'||
+         (u.kind!=='filler'&&u.kind!=='once'&&u.kind!=='wup'&&loadM.indexOf(u.id)<0);
+}
+/* One card off the deck as it lands on the table: its rarity, and for a
+   weapon upgrade, the stat. The ONE place a dealt card is made, so the
+   level-up, REFRESH and the practice jump cannot deal it differently. */
+function dealOne(u){
+  var c={u:u,r:rarityFor(u)};
+  if(u.kind==='wup')c.s=rollWStat(u.wid);
+  return c;
 }
 function openLevelUp(){
   var list=[],i,u;
@@ -2353,7 +2414,7 @@ function openLevelUp(){
   if(!list.length)list=[REPAIR_CARD];
   shuffle(list);
   var picked=[];
-  for(i=0;i<list.length;i++)picked.push({u:list[i],r:rarityFor(list[i])});
+  for(i=0;i<list.length;i++)picked.push(dealOne(list[i]));
   choices=picked;state=LEVELUP;lvlFlash=0.75;
   /* Auto levelling reads the card for you and must not be held up by the lock,
      so it picks before the lock is armed. The bot levels the same way - see
@@ -2362,8 +2423,9 @@ function openLevelUp(){
   sfx.level();
   lvlLock=LVL_LOCK;luAnim=0;luT=0;
 }
-function grantUpgrade(u,r){
-  upPop(u,r);                       /* say what was taken, bottom right */
+function grantUpgrade(u,r,k){
+  upPop(u,r,k);                     /* say what was taken, over the ship */
+  if(u.kind==='wup'){if(hasW(u.wid)&&WUP[k])wupGrant(u.wid,k,r);return;}
   if(u.kind==='weapon'){
     if(!hasW(u.wid)&&loadW.length<WSLOTS)loadW.push(u.wid);
     if(u.wid==='sniper')wpn.sniper.aim=head;   /* comes up facing forward */
@@ -2392,6 +2454,7 @@ function grantUpgrade(u,r){
     else if(u.id==='pick')upPick=Math.min(PCT_FULL,upPick+u.vals[r]);
     else if(u.id==='thrust')upThrust=Math.min(PCT_FULL,upThrust+u.vals[r]);
     else if(u.id==='curse')upCurse+=u.vals[r];
+    else if(u.id==='pierce')upPierce+=u.vals[r];
     else upCrit=Math.min(PCT_FULL,upCrit+u.vals[r]);
   }
   else if(u.id==='shield')shield=true;
@@ -2452,7 +2515,7 @@ function refreshCards(force){
                .concat(pool.filter(function(u){return held[u.id];})).slice(0,CARDS);
   if(!list.length)list=[REPAIR_CARD];
   shuffle(list);
-  choices=list.map(function(u){return {u:u,r:rarityFor(u)};});
+  choices=list.map(dealOne);
   /* the new hand comes in the way a hand always does, and settles first */
   lvlLock=LVL_LOCK;luAnim=0;luT=0;sfx.open();
   return true;
@@ -2475,7 +2538,7 @@ function applyChoice(i,force){
   /* Still settling: a touch that was already on its way cannot pick a card. */
   if(lvlLock>0&&!force)return false;
   var c=choices[i];
-  grantUpgrade(c.u,c.r);
+  grantUpgrade(c.u,c.r,c.s);
   /* Not while auto levelling: that reads the card for you in no time at all,
      and at high luck it fires often enough that the grace would be permanent. */
   if(!autoLevel){invT=Math.max(invT,LVL_INVULN);lvlInvT=LVL_INVULN;}
@@ -2512,12 +2575,12 @@ function simCard(){
   shuffle(pool);
   three=pool.slice(0,CARDS);
   for(i=0;i<three.length;i++){
-    r=rarityFor(three[i]);
-    if(r>br){br=r;tied=[{u:three[i],r:r}];}
-    else if(r===br)tied.push({u:three[i],r:r});
+    c=dealOne(three[i]);r=c.r;
+    if(r>br){br=r;tied=[c];}
+    else if(r===br)tied.push(c);
   }
   c=tied[Math.floor(Math.random()*tied.length)];
-  grantUpgrade(c.u,c.r);
+  grantUpgrade(c.u,c.r,c.s);
 }
 function jumpToWave(n){
   n=Math.max(1,Math.min(MAXWAVE,Math.round(n)));
@@ -2700,7 +2763,8 @@ function reset(){
   fireT=0;shake=0;invT=0;lvlInvT=0;respawnT=0;blockT=0;moveT=MOVE_LOCK;
   level=1;xp=0;xpNeed=xpForLevel(1);pendLv=0;choices=null;
   upFire=1;upDmg=1;upLuck=0;upCrit=0;upCritD=1.1;upXp=1;shield=false;dnums=[];ups=[];
-  upCurse=0;upFrame=0;refreshLeft=REFRESH_MAX;
+  upCurse=0;upFrame=0;upPierce=0;wstReset();refreshLeft=REFRESH_MAX;
+  stick.on=false;stick.id=null;
   upPick=0;upThrust=0;upHull=1;upField=0;sh=0;shRe=0;
   startWave(0);state=PLAY;MUS.start();testRun=false;probed=false;startedAt=1;confirmAct='';
   autoPlay=false;    /* set again straight after, by the one caller that wants it */
@@ -3451,10 +3515,18 @@ function upColour(id){
   if(id==='field')return SH_COL;
   if(id==='curse')return C_CURSE;
   if(id==='frame')return C_FRAME;
+  if(id==='pierce')return C_PIERCE;
   return '#8fe9ff';                 /* shield, and anything added later */
 }
-function upPop(u,r){
+function upPop(u,r,k){
   if(!u)return;
+  /* a gun's upgrade: the gun and the stat in the gun's colour */
+  if(u.kind==='wup'&&WUP[k]){
+    ups.push({s:WUP_NAME[u.wid]+' '+WUP[k].name+' ',p:'+'+WUP[k].vals[r]+upUnit(k),
+              col:WEAPONS[u.wid].col,r:r,life:UP_LIFE,max:UP_LIFE});
+    if(ups.length>10)ups.shift();
+    return;
+  }
   /* upPop runs BEFORE the grant, so upField<=0 here means this pick is the
      install - which has no percentage to report, same as the card face. */
   /* Two parts: what it is, in the stat's own colour, and what it added, in
@@ -3465,7 +3537,7 @@ function upPop(u,r){
   else if(u.kind==='filler'||u.kind==='once')label=u.name;
   else if(u.id==='field'&&upField<=0)label='FORCE FIELD MOD';
   else if(u.id==='frame'&&upFrame<=0)label='DEFENSIVE FRAME MOD';
-  else{label=u.name+' MOD ';pct='+'+u.vals[r]+'%';}
+  else{label=u.name+' MOD ';pct='+'+u.vals[r]+upUnit(u.id);}
   ups.push({s:label,p:pct,col:upColour(u.id),r:r,life:UP_LIFE,max:UP_LIFE});
   if(ups.length>10)ups.shift();     /* a long ladder would run off the top */
 }
@@ -4109,6 +4181,11 @@ var C_GOLD='#ffd34d';
 /* Insanity has one colour wherever it is marked - the board and the HUD - so
    a purple wave number means the same thing in both places. */
 var C_INS='#c86bff',C_CURSE='#ff4fb0',C_FRAME='#b8c4d6';
+/* PIERCE: pale lime. The palette is crowded and nothing clears the 35 bar
+   from every stat as well as every rarity; this is 61 from the nearest
+   rarity and 36 from the nearest stat (LUCK's deeper green), at 16.5:1 on
+   the panel. */
+var C_PIERCE='#c6ff8c';
 function lbRowRect(i){return {x:LB_X+3,y:lbTop()+i*LB_RH,w:LB_W-6,h:LB_RH};}
 
 /* the name card, drawn over the menu */
@@ -4737,9 +4814,20 @@ function pctTxt(m){return Math.round((m-1)*100)+'%';}
    different B/S on each of them, and a card cannot print four numbers. */
 /* what a weapon card says under its name: what the gun does, in a line */
 var WCARD_LINE={shotgun:'SHORT CONE WHERE YOU FLY',missile:'HOMING, BLASTS AN AREA',
-                sniper:'BIGGEST TARGET, PIERCES',mg:'CLOSEST TARGET, FAST'};
+                sniper:'TOUGHEST TARGET, HITS HARD',mg:'CLOSEST TARGET, FAST'};
+/* What one gun has now and what this card takes it to: the mods and its
+   own upgrades together, because that is the number it fires with. */
+function wupDetail(id,k,r){
+  var v=WUP[k].vals[r];
+  if(k==='fire')return pctTxt(wFire(id))+' \u2192 '+pctTxt(wFire(id)+v/100);
+  if(k==='dmg')return wDmg(id).toFixed(2)+'x \u2192 '+(wDmg(id)+v/100).toFixed(2)+'x';
+  if(k==='crit')return wCrit(id)+'% \u2192 '+Math.min(PCT_FULL,wCrit(id)+v)+'%';
+  if(k==='critd')return wCritD(id).toFixed(2)+'x \u2192 '+(wCritD(id)+v/100).toFixed(2)+'x';
+  return wPierce(id)+' \u2192 '+(wPierce(id)+v)+'  ALIENS';
+}
 function cardDetail(c){
   var u=c.u,v=u.vals?u.vals[c.r]:0;
+  if(u.kind==='wup')return WUP[c.s]?wupDetail(u.wid,c.s,c.r):'';
   if(u.kind==='weapon')return 'WEAPON  '+WCARD_LINE[u.wid];
   if(u.kind==='filler')return Math.round(Math.max(0,hp))+' → '+
     Math.min(hpMax(),Math.round(Math.max(0,hp))+Math.ceil(hpMax()*REPAIR_FRAC))+'  HP';
@@ -4760,6 +4848,7 @@ function cardDetail(c){
   /* The first one is not an upgrade, it is a fitting - so it says so, and
      names the pool you get rather than a percentage of nothing. */
   if(u.id==='curse')return upCurse+'% \u2192 '+(upCurse+v)+'%';
+  if(u.id==='pierce')return upPierce+' \u2192 '+(upPierce+v)+'  ALIENS';
   if(u.id==='frame')return upFrame>0
     ? Math.round(thornDmg())+' \u2192 '+Math.round(FRAME_BASE*(upFrame+v/100)*upDmg)+' DMG'
     : '0 \u2192 '+Math.round(FRAME_BASE*upDmg)+' DMG';
@@ -4769,6 +4858,79 @@ function cardDetail(c){
   return 'ABSORBS ONE HIT';                 /* the only 'once' card left */
 }
 function inRect(r,x,y){return x>=r.x&&x<=r.x+r.w&&y>=r.y&&y<=r.y+r.h;}
+/* ================= the touch stick =================
+   One finger flies the ship. Put it down anywhere on the screen - anywhere
+   that is not a button - and a stick appears under it; slide it and the ship
+   flies that way, at full thrust, as the keys do, in whatever direction the
+   finger is from where it went down rather than just eight. Slide past the
+   rim and the base follows the finger, so it never has to come back to where
+   it started to change course. Lift it and the stick goes and the ship
+   coasts. Only fingers: the mouse is for the buttons and the keys fly. */
+var STICK_R=26,STICK_DEAD=5;
+var stick={on:false,id:null,bx:0,by:0,kx:0,ky:0};
+function gxy(t){
+  var r=cv.getBoundingClientRect();
+  return [(t.clientX-r.left)/r.width*W,(t.clientY-r.top)/r.height*H];
+}
+function stickTouch(list){
+  if(!list)return null;
+  for(var i=0;i<list.length;i++)if(list[i].identifier===stick.id)return list[i];
+  return null;
+}
+function stickStart(e){
+  var t=e.changedTouches&&e.changedTouches[0];if(!t)return;
+  var p=gxy(t);
+  stick.on=true;stick.id=t.identifier;
+  stick.bx=stick.kx=p[0];stick.by=stick.ky=p[1];
+}
+function stickMove(e){
+  var t=stickTouch(e.touches);if(!t)return;
+  var p=gxy(t),dx,dy,d;
+  stick.kx=p[0];stick.ky=p[1];
+  dx=stick.kx-stick.bx;dy=stick.ky-stick.by;d=Math.hypot(dx,dy);
+  if(d>STICK_R){stick.bx=stick.kx-dx/d*STICK_R;stick.by=stick.ky-dy/d*STICK_R;}
+}
+function stickEnd(e){
+  if(!stick.on)return;
+  if(e&&e.touches&&stickTouch(e.touches))return;   /* another finger lifted */
+  stick.on=false;stick.id=null;
+}
+/* where the stick is pointing, as a unit vector, or null inside the dead
+   zone - a finger resting on the glass should not creep the ship along */
+function stickDir(){
+  if(!stick.on)return null;
+  var dx=stick.kx-stick.bx,dy=stick.ky-stick.by,d=Math.hypot(dx,dy);
+  if(d<STICK_DEAD)return null;
+  return {x:dx/d,y:dy/d};
+}
+/* A ring and a knob, in whole pixels, see-through so the fight shows under
+   them. Built once. */
+var STICK_RING=null,STICK_KNOB=null;
+function pixCircle(r,fill,col,edge){
+  var d=r*2+1,c=document.createElement('canvas'),g,x,y,q;
+  c.width=d;c.height=d;g=c.getContext('2d');
+  for(y=-r;y<=r;y++)for(x=-r;x<=r;x++){
+    q=Math.hypot(x,y);
+    if(q<=r+0.5&&(fill||q>=r-0.5)){
+      g.fillStyle=(edge&&q>=r-0.5)?edge:col;g.fillRect(x+r,y+r,1,1);}
+  }
+  return c;
+}
+function drawStick(){
+  if(state!==PLAY){stick.on=false;return;}
+  if(!stick.on)return;
+  if(!STICK_RING){STICK_RING=pixCircle(STICK_R,false,'#9fd8ff');
+                  STICK_KNOB=pixCircle(9,true,'#d6efff','#4fa3ff');}
+  var a=ctx.globalAlpha;
+  ctx.globalAlpha=a*0.45;
+  ctx.drawImage(STICK_RING,Math.round(stick.bx)-STICK_R,Math.round(stick.by)-STICK_R);
+  ctx.globalAlpha=a*0.12;
+  ctx.drawImage(STICK_KNOB,0,0,19,19,Math.round(stick.bx)-STICK_R+3,Math.round(stick.by)-STICK_R+3,
+                STICK_R*2-5,STICK_R*2-5);
+  ctx.globalAlpha=a*0.7;
+  ctx.drawImage(STICK_KNOB,Math.round(stick.kx)-9,Math.round(stick.ky)-9);
+  ctx.globalAlpha=a;
+}
 function down(e){
   e.preventDefault();ac();
   /* Any previous drag is over, whatever ended it. Without this, a gesture the
@@ -4929,9 +5091,14 @@ function down(e){
   if(state===WIN){enterInsanity();return;}
   if(state===OVER){toMenu();return;}
   if(state!==PLAY)return;
+  if(e.type==='touchstart'){if(!stick.on)stickStart(e);return;}
   ptr.active=true;ptr.x=mx;ptrHeld=true;
 }
+/* where the mouse is, in game pixels, for the weapon panes' readouts */
+var hovX=-1,hovY=-1;
 function move(e){
+  if(e.type==='mousemove'){hovX=pxFromEvent(e);hovY=pyFromEvent(e);}
+  if(stick.on&&e.touches){e.preventDefault();stickMove(e);return;}
   if(dragBoard){
     e.preventDefault();
     LB.scroll=Math.max(0,Math.min(boardMaxScroll(),dragFrom+(dragY-pyFromEvent(e))));
@@ -4959,7 +5126,8 @@ function move(e){
   }
 }
 var fsTouch=false;
-function up(){ptr.active=false;ptrHeld=false;dragChan=-1;dragBoard=false;
+function up(e){ptr.active=false;ptrHeld=false;dragChan=-1;dragBoard=false;
+  stickEnd(e&&e.type!=='blur'?e:null);
   if(fsTouch){fsTouch=false;toggleFS();}}
 cv.addEventListener('mousedown',down);
 /* Tracked on the WINDOW, not the canvas. Listening on the canvas meant the
@@ -5179,7 +5347,7 @@ var autoPlay=false, botT=null;
 /* Damage a shot is worth on average. Crit chance above 100 is wasted, which
    is the player's problem too, but the bot must not plan around points it
    does not have. */
-function botShot(){return bulletDmg()*(1+Math.min(100,upCrit)/100*(upCritD-1));}
+function botShot(){return DMG*wDmg('mg')*(1+wCrit('mg')/100*(wCritD('mg')-1));}
 /* How fast it is really coming down. A bulwark spends most of its life going
    sideways and barely descends, so its own speed badly overstates it. */
 function botVy(a){
@@ -5444,20 +5612,84 @@ function botDir(){
    yardstick at 100 damage a second against one target; the others are
    tuned against it in their own niche rather than to match it - the
    shotgun hits harder but only in front of you and close, the missiles are
-   slow but hit a crowd, the sniper is slowest but goes through a line and
-   picks the biggest thing on screen. */
+   slow but hit a crowd, the sniper is slowest but hits hardest and picks the
+   biggest thing on screen. None of them goes through anything on its own any
+   more - the sniper used to go through everything in its path; that is what
+   PIERCE is for now, and every gun but the missiles starts at 0. */
 var WEAPONS={
-  mg:     {id:'mg',     name:'MACHINE GUN',     short:'MG',      col:'#ffe066',
+  /* MG neon yellow and SNIPER dark green, asked for by name. The first
+     neon, #dfff00, leaned lime (hue 68); this is hue 57, a sign-yellow with
+     no green in it. That puts it 11 from CRIT CHANCE's yellow - the same
+     family, which any true yellow is - but a gun's colour is a frame and a
+     heading where a stat's is a tag. The green is 5.4:1 on the panel, dark
+     enough to read as dark without dropping under 4.5. */
+  mg:     {id:'mg',     name:'MACHINE GUN',     short:'MG',      col:'#fff200',
            lines:['MID-SHIP TURRET. TURNS TO THE','CLOSEST TARGET, FIRES FAST.']},
   shotgun:{id:'shotgun',name:'SHOTGUN',         short:'SHOTGUN', col:'#ffb03a',
            lines:['ON THE NOSE. A WIDE, SHORT','CONE WHERE YOU FLY. TWO','BLASTS, THEN A RELOAD.']},
   missile:{id:'missile',name:'MISSILE LAUNCHER',short:'MISSILES',col:'#ff6f6f',
            lines:['UNDER THE WINGS, LEFT THEN','RIGHT. HOMING, AND THEY BLAST','EVERYTHING NEAR WHAT THEY HIT.']},
-  sniper: {id:'sniper', name:'SNIPER',          short:'SNIPER',  col:'#9fe8ff',
-           lines:['ON THE BACK. VERY SLOW. AIMS','AT THE TOUGHEST TARGET ON','SCREEN AND GOES RIGHT THROUGH.']}
+  sniper: {id:'sniper', name:'SNIPER',          short:'SNIPER',  col:'#1f9d3a',
+           lines:['ON THE BACK. VERY SLOW. AIMS','AT THE TOUGHEST TARGET ON','SCREEN. HITS HARDER THAN ANY.']}
 };
 var W_ORDER=['mg','shotgun','missile','sniper'];
 function hasW(id){return loadW.indexOf(id)>=0;}
+/* ================= weapon upgrades =================
+   Each gun carries its own five numbers on top of the mods. The mods are
+   still the whole ship - a FIRE RATE mod speeds up every gun - and a weapon
+   upgrade adds to that for one gun only, in the same units, so the two
+   simply sum: a machine gun with a +25% fire rate mod and +14% of its own
+   fires 39% faster than base, and the shotgun beside it 25%.
+   Each card is worth about half again what the mod card of the same stat
+   and rarity is, because it lands on one gun where the mod lands on up to
+   four. PIERCE is a count and cannot be half again of 1, so it is the
+   mod's own ladder. Missiles never roll PIERCE.
+   In the deck a fitted weapon is ONE card, exactly as a mod is: one ticket,
+   so a gun is no likelier to come up than a mod. Which stat it carries is
+   decided when it is dealt, evenly between the stats that gun can still
+   use - so not CRIT CHANCE once that gun is already at 100%. */
+var WUP_STATS=['fire','dmg','crit','critd','pierce'];
+var WUP={fire:  {name:'FIRE RATE',  vals:[8,14,22,38]},
+         dmg:   {name:'DAMAGE',     vals:[9,16,27,45]},
+         crit:  {name:'CRIT CHANCE',vals:[5,8,14,22]},
+         critd: {name:'CRIT DAMAGE',vals:[15,27,42,68]},
+         pierce:{name:'PIERCE',     vals:[1,2,3,5]}};
+/* what the card calls the gun: the full name where it fits beside the stat */
+var WUP_NAME={mg:'MACHINE GUN',shotgun:'SHOTGUN',missile:'MISSILE',sniper:'SNIPER'};
+var wst={};
+function wstBlank(){return {fire:0,dmg:0,crit:0,critd:0,pierce:0,n:0};}
+function wstReset(){wst={};for(var i=0;i<W_ORDER.length;i++)wst[W_ORDER[i]]=wstBlank();}
+wstReset();
+function wS(id){return wst[id]||(wst[id]=wstBlank());}
+/* what each gun actually fires with: the mods, plus its own upgrades */
+function wFire(id){return upFire+wS(id).fire;}
+function wDmg(id){return upDmg+wS(id).dmg;}
+function wCrit(id){return Math.min(PCT_FULL,upCrit+wS(id).crit);}
+function wCritD(id){return upCritD+wS(id).critd;}
+function wPierce(id){return id==='missile'?0:upPierce+wS(id).pierce;}
+/* the stats a card for this gun may carry right now */
+function wStats(id){
+  var o=[],i,k;
+  for(i=0;i<WUP_STATS.length;i++){k=WUP_STATS[i];
+    if(k==='pierce'&&id==='missile')continue;
+    if(k==='crit'&&wCrit(id)>=PCT_FULL)continue;
+    o.push(k);}
+  return o;
+}
+function rollWStat(id){var l=wStats(id);return l[Math.floor(Math.random()*l.length)];}
+/* built on first use, like the install cards */
+var WUCARDS={};
+function wupCard(id){
+  if(!WUCARDS[id])WUCARDS[id]={id:'wu_'+id,wid:id,name:WEAPONS[id].name,kind:'wup'};
+  return WUCARDS[id];
+}
+function wupGrant(id,k,r){
+  var v=WUP[k].vals[r],S=wS(id);
+  if(k==='crit')S.crit+=v;
+  else if(k==='pierce')S.pierce+=v;
+  else S[k]+=v/100;
+  S.n++;
+}
 /* the machine gun keeps its own clock, fireT, as it always has */
 /* Measured with each gun alone against frozen targets 100 m out, no mods:
    MG 100 one / 100 crowd. Shotgun at 0.9 a pellet was 77 / 108 - less than
@@ -5481,7 +5713,8 @@ function onScreenA(a){
 function angDiff(a,b){
   var d=a-b;return ((d+Math.PI)%(Math.PI*2)+Math.PI*2)%(Math.PI*2)-Math.PI;
 }
-function critRoll(){return upCrit>0&&Math.random()*100<upCrit;}
+/* every shot carries its own gun's crit chance and multiplier with it */
+function critRoll(cc){return cc>0&&Math.random()*100<cc;}
 /* The closest thing on screen the machine gun can actually hit. Bullets stop
    at rock, so line of sight wins and distance only breaks ties; if nothing
    is reachable it settles for the closest anyway, so the turret faces the
@@ -5507,15 +5740,22 @@ function pickToughest(){
   }
   return best||any;
 }
+/* o.id is the gun, and the shot takes that gun's damage, crit and pierce
+   with it when it leaves - an upgrade taken while it is in the air does not
+   reach back and change it. pc is how many more aliens it may go through;
+   hit is the ones it already has, so stepping through one alien's sprite
+   over several sub-steps counts as one alien, not several. */
 function shot(x,y,ang,spd,o){
-  var b={x:x,y:y,vx:Math.cos(ang)*spd,vy:Math.sin(ang)*spd,
-         w:o.w,d:o.d,ttl:o.ttl||0,p:!!o.p,hit:o.p?[]:null};
+  var id=o.id,pc=wPierce(id),
+      b={x:x,y:y,vx:Math.cos(ang)*spd,vy:Math.sin(ang)*spd,
+         w:o.w,d:DMG*wDmg(id)*(o.k||1),ttl:o.ttl||0,
+         cc:wCrit(id),cm:wCritD(id),pc:pc,hit:pc>0?[]:null};
   if(o.ivx!==undefined){b.vx+=o.ivx;b.vy+=o.ivy;}
   if(window.__sl)window.__sl.push({w:o.w,t:gameT,x:x-ship.x,y:y-ship.y,a:ang});
   bullets.push(b);return b;
 }
 function fireWeapons(dt){
-  var fr=upFire,i;
+  var fr,i;
   /* ---- machine gun ---- */
   if(hasW('mg')){
     fireT-=dt;
@@ -5526,7 +5766,7 @@ function fireWeapons(dt){
       if(!tg){fireT=0;break;}
       var ga=aimDrawn();
       shot(ship.x+Math.cos(ga)*9,ship.y+Math.sin(ga)*9,ga,BULLET_SPD,
-           {w:'mg',d:bulletDmg()});
+           {w:'mg',id:'mg'});
       shots++;fireT+=fireGap();sfx.shoot();
     }
   }
@@ -5537,6 +5777,7 @@ function fireWeapons(dt){
      case the old rule is wanted back - it is the one condition on this line. */
   if(hasW('shotgun')){
     var S=wpn.shotgun,hd=headDrawn();
+    fr=wFire('shotgun');
     S.t-=dt;
     if(S.left>0){S.gap-=dt;if(S.gap<=0){sgBlast(hd);S.left--;S.gap=SG_GAP/fr;}}
     else if(S.t<=0){
@@ -5546,7 +5787,7 @@ function fireWeapons(dt){
   }
   /* ---- missiles: one pod, then the other ---- */
   if(hasW('missile')){
-    var M=wpn.missile;M.t-=dt;
+    var M=wpn.missile;M.t-=dt;fr=wFire('missile');
     if(M.t<=0){
       var mt=pickClosest(false);
       if(mt){launchMissile(mt,M.side);M.side=-M.side;M.t=MS_GAP/fr;}
@@ -5556,7 +5797,7 @@ function fireWeapons(dt){
   /* ---- sniper: turns to the toughest target, fires when lined up ---- */
   if(hasW('sniper')){
     var N=wpn.sniper,st=pickToughest(),want;
-    N.t-=dt;
+    N.t-=dt;fr=wFire('sniper');
     want=st?Math.atan2((st.y+st.t.h/2)-ship.y,st.x-ship.x):headDrawn();
     var nd=angDiff(want,N.aim),ns=SN_TURN*dt;
     N.aim+=(Math.abs(nd)<=ns)?nd:(nd>0?ns:-ns);
@@ -5564,7 +5805,7 @@ function fireWeapons(dt){
       var sa=rotorIdx(N.aim)*Math.PI*2/ROT_N,hd2=headDrawn(),
           mx=ship.x-Math.cos(hd2)*SN_MOUNT,my=ship.y-Math.sin(hd2)*SN_MOUNT;
       shot(mx+Math.cos(sa)*14,my+Math.sin(sa)*14,sa,SN_SPD,
-           {w:'sn',d:bulletDmg()*SN_DMG,p:true});
+           {w:'sn',id:'sniper',k:SN_DMG});
       N.t=SN_GAP/fr;sfx.snipe();shake=Math.max(shake,1);
     }
     if(N.t<0)N.t=0;
@@ -5590,7 +5831,7 @@ function sgBlast(hd){
   for(k=0;k<SG_PELLETS;k++){
     ang=hd-SG_CONE/2+SG_CONE*(k+0.5)/SG_PELLETS+(Math.random()-0.5)*SG_CONE/SG_PELLETS*0.8;
     sp=SG_SPD*(0.92+Math.random()*0.16);
-    shot(bx,by,ang,sp,{w:'sg',d:bulletDmg()*SG_DMG,
+    shot(bx,by,ang,sp,{w:'sg',id:'shotgun',k:SG_DMG,
                        ttl:SG_RANGE/SG_SPD*(0.9+Math.random()*0.2),
                        ivx:vel.x,ivy:vel.y});
   }
@@ -5605,7 +5846,8 @@ function launchMissile(tg,side){
       lat=8.5*side,fwd=4;
   missiles.push({x:ship.x+rx*lat+fx*fwd,y:ship.y+ry*lat+fy*fwd,
                  vx:vel.x+rx*side*34-fx*12,vy:vel.y+ry*side*34-fy*12,
-                 ang:hd,ph:0,t:0,tg:tg,d:bulletDmg()*MS_DMG});
+                 ang:hd,ph:0,t:0,tg:tg,d:DMG*wDmg('missile')*MS_DMG,
+                 cc:wCrit('missile'),cm:wCritD('missile')});
   if(window.__sl)window.__sl.push({w:'ms',t:gameT,side:side,
     x:missiles[missiles.length-1].x-ship.x,y:missiles[missiles.length-1].y-ship.y});
   shots++;sfx.release();
@@ -5680,7 +5922,15 @@ function solidAt(x,y){
   }
   return false;
 }
-var BULLET_COL={sg:['#ffb03a','#ffe9a8'],sn:['#9fe8ff','#ffffff']};
+/* Each gun's rounds in that gun's own colour, so you can see which gun is
+   doing what: [trail, head]. The machine gun's neon, the shotgun's orange,
+   the sniper's dark green with a brighter green head so the streak still
+   shows up on the black. The heads used to be near-white on the shotgun and
+   sniper, which is what made them read as the same colour as everything
+   else. Missiles are left as they are. The machine gun no longer follows
+   the BULLET colour picked on the spaceship page - that only colours the
+   nose of the hull now. */
+var BULLET_COL={sg:['#ff8a2b','#ffb03a'],sn:['#1f9d3a','#8dffaa'],mg:['#fff200','#fffbb3']};
 function updateBullets(dt){
   var b,bu,i,a,k,n,fx,fy,sp,gone,cr,dv,hr,m,rk,ex,ey;
   for(b=bullets.length-1;b>=0;b--){
@@ -5703,21 +5953,22 @@ function updateBullets(dt){
       for(i=0;i<aliens.length;i++){
         a=aliens[i];
         if(!a.solid||!inBox(a,fx,fy,2))continue;
-        if(bu.p){if(bu.hit.indexOf(a)>=0)continue;bu.hit.push(a);}
-        cr=critRoll();dv=bu.d*(cr?upCritD:1);
+        if(bu.hit&&bu.hit.indexOf(a)>=0)continue;
+        cr=critRoll(bu.cc);dv=bu.d*(cr?bu.cm:1);
         hr=applyHit(a,dv);
         if(hr.absorbed>0)burst(fx,fy,3,'#19d0c8',1.1);
         a.fl=0.07;hits++;
-        burst(fx,fy,cr?4:2,cr?'#ffd34d':(bu.w==='sn'?'#9fe8ff':'#ffe066'),cr?1.2:0.9);
+        burst(fx,fy,cr?4:2,cr?'#ffd34d':(BULLET_COL[bu.w]||BULLET_COL.mg)[1],cr?1.2:0.9);
         addDmgNum(a.x,fy,hr.dealt>0?hr.dealt:hr.absorbed,cr,a.t.w/2);
         if(a.hp<=0){killAlien(a,i);i--;}else sfx.hit();
-        if(!bu.p){gone=true;break;}
+        /* through it if it has pierce left, spent on it if not */
+        if(bu.pc>0){bu.pc--;bu.hit.push(a);}else{gone=true;break;}
       }
       if(gone)break;
       for(m=0;m<rocks.length;m++){
         rk=rocks[m];ex=fx-rk.x;ey=fy-rk.y;
         if(ex*ex+ey*ey<(rk.r+2)*(rk.r+2)){
-          cr=critRoll();hitRock(rk,m,bu.d*(cr?upCritD:1),cr,fx,fy);
+          cr=critRoll(bu.cc);hitRock(rk,m,bu.d*(cr?bu.cm:1),cr,fx,fy);
           gone=true;break;
         }
       }
@@ -5767,14 +6018,14 @@ function updateMissiles(dt){
       for(i=0;i<rocks.length;i++){
         if(Math.hypot(fx-rocks[i].x,fy-rocks[i].y)<rocks[i].r+2){mi.x=fx;mi.y=fy;boom=true;break;}}
     }
-    if(boom){missiles.splice(j,1);explode(mi.x,mi.y,mi.d);}
+    if(boom){missiles.splice(j,1);explode(mi.x,mi.y,mi.d,mi.cc,mi.cm);}
   }
 }
 /* Everything solid inside the blast takes the full hit - measured to the
    nearest edge of its sprite, so a big one only has to be grazed. One crit
    roll for the whole blast. */
-function explode(x,y,dmg){
-  var cr=critRoll(),dv=dmg*(cr?upCritD:1),i,a,cx,cy,hr,m,rk,R=MS_BLAST;
+function explode(x,y,dmg,cc,cm){
+  var cr=critRoll(cc),dv=dmg*(cr?cm:1),i,a,cx,cy,hr,m,rk,R=MS_BLAST;
   for(i=aliens.length-1;i>=0;i--){
     a=aliens[i];if(!a||!a.solid)continue;
     cx=Math.max(a.x-a.t.w/2,Math.min(a.x+a.t.w/2,x));
@@ -5846,12 +6097,12 @@ function drawBullets(){
       continue;
     }
     /* the machine gun's round, laid along its heading in hard blocks */
-    ctx.fillStyle=bth.B;
+    ctx.fillStyle=BULLET_COL.mg[0];
     for(bi=0;bi<5;bi++){
       bpx=Math.round(bu.x-bdx*(bi-2));bpy=Math.round(bu.y-bdy*(bi-2));
       ctx.fillRect(bpx-1,bpy-1,2,2);
     }
-    ctx.fillStyle=bth.T;
+    ctx.fillStyle=BULLET_COL.mg[1];
     bpx=Math.round(bu.x+bdx*2);bpy=Math.round(bu.y+bdy*2);
     ctx.fillRect(bpx-1,bpy-1,2,2);
   }
@@ -5933,6 +6184,9 @@ function update(dt){
     if(keys['arrowup']||keys['w'])iy-=1;
     if(keys['arrowdown']||keys['s'])iy+=1;
   }
+  /* a finger on the stick takes over from the keys */
+  var sdv=autoPlay?null:stickDir();
+  if(sdv&&moveT<=0){dir=sdv.x;iy=sdv.y;}
   if(moveT>0)iy=0;
   if(dir||iy){
     var mn=Math.hypot(dir,iy);       /* diagonals must not be faster */
@@ -6632,14 +6886,22 @@ var ST_L='#c9d1db',ST_M='#8a93a0',ST_D='#4a515c',ST_K='#2a2f38',
 var PART_UNDER={missile:[[12,12,2,1,MS_D],[12,13,2,1,MS_R],[12,14,2,6,ST_M],[12,20,2,4,ST_D],
                          [28,12,2,1,MS_D],[28,13,2,1,MS_R],[28,14,2,6,ST_M],[28,20,2,4,ST_D]]};
 var PART_OVER ={shotgun:[[19,1,4,10,ST_D],[20,1,2,10,ST_M],[19,0,4,1,ST_K],[20,0,2,1,ST_D]],
-  /* the defensive frame: eight spikes growing out of the hull's edges - two
-     up each leading edge, one off each wingtip, one off each tail corner.
-     Two pixels thick all the way out, so they stay spikes at any heading
-     instead of scattering into specks the way one-pixel strokes do. */
-  frame:(function(){var o=[],sp=[[15,13,-1,-1],[11,19,-1,-1],[5,26,-1,0],[5,29,-1,1]],i,k,x,dx;
+  /* the defensive frame: fourteen spikes growing out of the hull's edges -
+     four up each leading edge, one off each wingtip, one off each tail
+     corner, one off each side of the tail. Thinner than the old eight, which
+     were 2x2 blocks: each is a one-pixel STAIRCASE, every step joined to the
+     next along a side rather than at a corner. A plain one-pixel diagonal
+     was tried and measured worse - turned, it scattered into an average of
+     five loose specks per frame across all 120 headings tested; the
+     staircase never left a single one, and never broke a spike in two. */
+  frame:(function(){var o=[],sp=[[18,10,-1,-1],[16,14,-1,-1],[14,18,-1,-1],[10,22,-1,-1],
+      [6,26,-1,0],[6,28,-1,1],[12,30,-1,1]],n=4,i,k,x,y,dx,dy;
     for(var mir=0;mir<2;mir++)for(i=0;i<sp.length;i++){
-      x=mir?40-sp[i][0]:sp[i][0];dx=mir?-sp[i][2]:sp[i][2];
-      for(k=0;k<3;k++)o.push([x+dx*k,sp[i][1]+sp[i][3]*k,2,2,k===2?'#d6dde8':ST_M]);}
+      x=mir?41-sp[i][0]:sp[i][0];dx=mir?-sp[i][2]:sp[i][2];y=sp[i][1];dy=sp[i][3];
+      for(k=0;k<n;k++){
+        o.push([x+dx*k,y+dy*k,1,1,k===n-1?'#d6dde8':ST_M]);
+        if(k<n-1&&dx&&dy)o.push([x+dx*(k+1),y+dy*k,1,1,ST_M]);
+      }}
     return o;})()};
 var HULL=null,hullKey='';
 function hullSource(){
@@ -7330,7 +7592,10 @@ function drawHud(){
    any rarity colour is 42 (CIE76 in Lab), against 0 before.
    The pairing is deliberate: DMG and CRIT DMG are both red because they both
    scale the same thing, which is why they are allowed to sit close. */
-var C_FIRE='#d8c27a',C_DMG='#ff5555',C_LUCK='#4fc01f',C_CRIT='#f5f53d',C_CRITD='#8a5fc0',C_XP='#19d0c8';
+/* LUCK lifted a step, as asked: lightness 69 to 76, 8.1:1 to 9.9:1 on the
+   panel, and it moves further off the sniper's dark green (26 to 34) while
+   PIERCE stays 36 away. */
+var C_FIRE='#d8c27a',C_DMG='#ff5555',C_LUCK='#5ed426',C_CRIT='#f5f53d',C_CRITD='#8a5fc0',C_XP='#19d0c8';
 /* The four the open field added, measured against the same bar. Distance is
    CIE76 in Lab to the NEAREST rarity colour, then to the nearest other stat:
      THRUSTER salmon  46 / 34   contrast 9.4
@@ -7400,6 +7665,9 @@ function statList(){
           ['DAMAGE',         upDmg.toFixed(2)+'x',          C_DMG,   upDmg>1],
           ['CRITICAL CHANCE',upCrit+'%',                    C_CRIT,  upCrit>0],
           ['CRITICAL DAMAGE',upCritD.toFixed(2)+'x',        C_CRITD, upCritD>1.1],
+          /* the mod's count, the same on every gun but the missiles; each
+             gun's own pierce on top is on its pane, under the mouse */
+          ['PIERCE',         String(upPierce),              C_PIERCE,upPierce>0],
           ['LUCK',           upLuck+'%',                    C_LUCK,  upLuck>0],
           ['XP GAIN',        upXp.toFixed(2)+'x',           C_XP,    upXp>1],
           ['PICKUP RANGE',   upPick+'%   '+Math.round(pickR())+' M', C_PICK, upPick>0],
@@ -7428,7 +7696,7 @@ function statList(){
    either column carries. Each column sits against its OWN edge of the
    screen - the build hard left, the run's record hard right - with the
    cards in the middle and the space between them left open. */
-var READ_W=100, READ_TOP=52, READ_SLOTS=10, READ_TALL=21;
+var READ_W=100, READ_TOP=52, READ_SLOTS=11, READ_TALL=21;
 function readSlotY(i){
   var last=H-20-READ_TALL;
   return Math.round(READ_TOP+i*(last-READ_TOP)/(READ_SLOTS-1));
@@ -7556,7 +7824,7 @@ function loBoxRect(pane,i){
 }
 var MOD_SHORT={fire:'FIRE',dmg:'DAMAGE',luck:'LUCK',crit:'CRIT',critd:'CRIT X',xp:'XP GAIN',
                pick:'PICKUP',thrust:'THRUST',hull:'HULL',field:'FIELD',
-               curse:'INSANE',frame:'FRAME'};
+               curse:'INSANE',frame:'FRAME',pierce:'PIERCE'};
 function modValue(id){
   if(id==='fire')return pctTxt(upFire);
   if(id==='dmg')return upDmg.toFixed(2)+'X';
@@ -7570,6 +7838,7 @@ function modValue(id){
   if(id==='field')return shMax()+' FP';
   if(id==='curse')return '+'+upCurse+'%';
   if(id==='frame')return Math.round(thornDmg())+' DMG';
+  if(id==='pierce')return '+'+upPierce;
   return '';
 }
 /* Each weapon's icon in profile, in game pixels around a centre: drawn from
@@ -7609,8 +7878,10 @@ function drawLoadout(){
       if(!id){loFrame(r,'#1a2336','rgba(7,9,16,0.85)');continue;}
       if(pane===0){
         c=WEAPONS[id].col;loFrame(r,c,'rgba(10,15,28,0.92)');
-        drawWIcon(id,cx,r.y+17);
-        txt(WEAPONS[id].short==='MISSILES'?'MISSILE':WEAPONS[id].short,cx,r.y+32,c,true);
+        /* its level: one, plus every upgrade card it has taken */
+        ctx.globalAlpha=a*0.7;txt('LV '+(wS(id).n+1),cx,r.y+4,c,true);ctx.globalAlpha=a;
+        drawWIcon(id,cx,r.y+19);
+        txt(WEAPONS[id].short==='MISSILES'?'MISSILE':WEAPONS[id].short,cx,r.y+34,c,true);
       }else{
         c=upColour(id);loFrame(r,c,'rgba(10,15,28,0.92)');
         ctx.fillStyle=c;ctx.fillRect(r.x+4,r.y+4,r.w-8,2);
@@ -7620,6 +7891,48 @@ function drawLoadout(){
     }
   }
   ctx.globalAlpha=a;
+  /* Point at a gun and it says what it is firing with. Each gun's numbers
+     are its own - the mods plus its upgrades - and they are not on the stat
+     column, which is the whole ship's, so this is where they are read. */
+  /* Queued rather than drawn: under Tab the chart and the run's numbers
+     are painted after the panes, and they covered it. drawWTipLate puts it
+     on top of everything, once the frame is otherwise finished. */
+  if(hasMouse())for(i=0;i<loadW.length;i++){
+    r=loBoxRect(0,i);
+    if(inRect(r,hovX,hovY)){wTipQ={id:loadW[i],r:r};break;}
+  }
+}
+var wTipQ=null;
+function drawWTipLate(){
+  if(wTipQ&&hasW(wTipQ.id))drawWTip(wTipQ.id,wTipQ.r);
+  wTipQ=null;
+}
+function wTipRows(id){
+  var o=[['FIRE RATE',  pctTxt(wFire(id)),         C_FIRE],
+         ['DAMAGE',     wDmg(id).toFixed(2)+'X',   C_DMG],
+         ['CRIT CHANCE',wCrit(id)+'%',             C_CRIT],
+         ['CRIT DAMAGE',wCritD(id).toFixed(2)+'X', C_CRITD]];
+  if(id!=='missile')o.push(['PIERCE',String(wPierce(id)),C_PIERCE]);
+  return o;
+}
+/* Over the MODS pane, right-aligned to the column: that is the one place
+   on every screen that has it which is clear of the cards and of the chart
+   - beside the gun panes it sat on the cards' right-hand numbers. The mods
+   are hidden only while you point at a gun. */
+function wTipRect(id,box){
+  var n=wTipRows(id).length,w=132,h=22+n*11,L=loadoutRect();
+  return {x:L.x+L.w-w,y:loBoxRect(1,0).y-LO_HEAD,w:w,h:h};
+}
+function drawWTip(id,box){
+  var rows=wTipRows(id),R=wTipRect(id,box),c=WEAPONS[id].col,i,y;
+  panel(R,c,'#070910');
+  ctx.fillStyle=c;ctx.fillRect(R.x,R.y,3,R.h);
+  txt(WEAPONS[id].name,R.x+8,R.y+5,c);
+  for(i=0;i<rows.length;i++){
+    y=R.y+18+i*11;
+    txt(rows[i][0],R.x+8,y,'#9fb4cf');
+    txt(rows[i][1],R.x+R.w-6-txtW(rows[i][1]),y,rows[i][2]);
+  }
 }
 /* A glare sweeping across the card, built from one-pixel slivers rather than
    a rotated gradient so it costs nothing and needs no path work. It sweeps,
@@ -7766,13 +8079,27 @@ function drawCardFace(rc0,c,i,ce){
      weapon and says INSTALL too: it adds no stat, it adds a gun. A small
      tag in the weapon's or the stat's own colour says which kind it is, so
      the two read apart at a glance. */
+  /* A gun's upgrade card is headed with the gun, in the gun's colour, and
+     the stat in white - so it reads as "this gun: this stat" and apart from
+     a mod card at a glance. Its two tags are the gun's colour and the
+     stat's, the stat's being the same colour its mod wears. */
+  if(c.u.kind==='wup'&&WUP[c.s]){
+    var wc=WEAPONS[c.u.wid].col,wn=WUP_NAME[c.u.wid]+' ';
+    txt(wn,rc.x+15,rc.y+10,wc);
+    txt(WUP[c.s].name,rc.x+15+txtW(wn),rc.y+10,'#ffffff');
+    txt('+'+WUP[c.s].vals[c.r]+upUnit(c.s),rc.x+rc.w-32,rc.y+10,R.col,true);
+    ctx.fillStyle=wc;ctx.fillRect(rc.x+15,rc.y+21,14,2);
+    ctx.fillStyle=upColour(c.s);ctx.fillRect(rc.x+31,rc.y+21,6,2);
+    txt(cardDetail(c),rc.x+15,rc.y+30,'#9fd8ff');
+    return;
+  }
   var isW=c.u.kind==='weapon',isF=c.u.kind==='filler',
       head0=isW||isF?c.u.name:(c.u.name+' MOD'),
       tagC=isW?WEAPONS[c.u.wid].col:(isF?C_HULL:upColour(c.u.id));
   txt(head0,rc.x+15,rc.y+10,'#ffffff');
   if(isInstall(c.u))txt('INSTALL',rc.x+rc.w-32,rc.y+10,R.col,true);
   else if(!isF&&c.u.kind!=='once')
-    txt('+'+c.u.vals[c.r]+'%',rc.x+rc.w-32,rc.y+10,R.col,true);
+    txt('+'+c.u.vals[c.r]+upUnit(c.u.id),rc.x+rc.w-32,rc.y+10,R.col,true);
   ctx.fillStyle=tagC;ctx.fillRect(rc.x+15,rc.y+21,isW?14:6,2);
   txt(cardDetail(c),rc.x+15,rc.y+30,c.u.kind==='once'?R.col:(isW?WEAPONS[c.u.wid].col:'#9fd8ff'));
 }
@@ -7811,7 +8138,8 @@ var MOD_LINE={fire:'EVERY WEAPON FIRES FASTER',dmg:'EVERY HIT FROM EVERY WEAPON'
   critd:'HOW HARD A CRITICAL HIT LANDS',xp:'MORE XP FROM EVERY GEM',
   pick:'GEMS PULLED IN FROM FURTHER',thrust:'A HIGHER TOP SPEED',
   hull:'MORE HULL, AND IT ARRIVES REPAIRED',field:'A FORCE FIELD OVER THE HULL',
-  curse:'MORE ALIENS, TOUGHER. MORE XP',frame:'SPIKES HURT WHATEVER HITS YOU'};
+  curse:'MORE ALIENS, TOUGHER. MORE XP',frame:'SPIKES HURT WHATEVER HITS YOU',
+  pierce:'SHOTS GO THROUGH MORE ALIENS'};
 function unlkTabRect(i){return {x:Math.round(W/2)-152+i*156,y:40,w:148,h:20};}
 function unlkBackRect(){return {x:Math.round(W/2)-106,y:H-30,w:212,h:22};}
 function unlkCell(i,cols,top,h,gapY){
@@ -7831,7 +8159,7 @@ function drawUnlocks(){
     txt('START WITH THE MACHINE GUN. FIT UP TO '+WSLOTS+' AT ONCE FROM THE CARDS.',
         W/2,68,'#55708f',true);
     for(i=0;i<W_ORDER.length;i++){
-      id=W_ORDER[i];c=WEAPONS[id].col;r=unlkCell(i,2,82,104,10);
+      id=W_ORDER[i];c=WEAPONS[id].col;r=unlkCell(i,2,80,90,7);
       panel(r,c,'rgba(10,15,28,0.85)');
       ctx.fillStyle=c;ctx.fillRect(r.x,r.y,4,r.h);
       /* the icon at twice size, in a well of its own */
@@ -7842,27 +8170,51 @@ function drawUnlocks(){
       ctx.fillStyle=c;ctx.fillRect(r.x+96,r.y+25,14,2);
       for(k=0;k<WEAPONS[id].lines.length;k++)
         txt(WEAPONS[id].lines[k],r.x+96,r.y+36+k*11,'#9fb4cf');
-      txt(id==='mg'?'STARTING WEAPON':'UNLOCKED',r.x+96,r.y+r.h-18,id==='mg'?C_GOLD:'#5ce07a');
+      txt(id==='mg'?'STARTING WEAPON':'UNLOCKED',r.x+96,r.y+r.h-16,id==='mg'?C_GOLD:'#5ce07a');
+    }
+    /* Every gun's upgrade ladder is the same five, so it is one table under
+       the four rather than the same table four times. */
+    var ly=unlkCell(2,2,80,90,7).y+90+8;
+    txt('WEAPON UPGRADES - ANY RARITY, FOR ANY GUN YOU HAVE FITTED. NO PIERCE ON MISSILES.',W/2,ly,'#55708f',true);
+    var cw5=Math.floor((W-40-4*8)/5);
+    for(i=0;i<WUP_STATS.length;i++){
+      var k5=WUP_STATS[i],x5=20+i*(cw5+8),col5=upColour(k5);
+      r={x:x5,y:ly+12,w:cw5,h:32};
+      panel(r,col5,'rgba(10,15,28,0.85)');
+      ctx.fillStyle=col5;ctx.fillRect(r.x,r.y,3,r.h);
+      txt(WUP[k5].name,r.x+8,r.y+6,col5);
+      x=r.x+8;
+      for(k=0;k<4;k++){
+        var l5='+'+WUP[k5].vals[k]+(k===3?upUnit(k5):'');
+        txt(l5,x,r.y+19,RARITY[k].col);x+=txtW(l5)+6;
+      }
     }
   }else{
     txt('YOUR FIRST '+MSLOTS+' ARE YOURS FOR THE RUN. THE FIRST CARD OF EACH INSTALLS IT, AT COMMON.',
         W/2,68,'#55708f',true);
     var mods=UPGRADES.filter(function(u){return !u.off&&u.kind!=='once';});
+    /* Thirteen now, so seven rows, sized to whatever height there is between
+       the line above and the BACK button. An odd one out at the end sits in
+       the middle of its row rather than under the left column. */
+    var mRows=Math.ceil(mods.length/2),mTop=78,mGap=3,
+        mH=Math.floor((H-34-mTop+mGap)/mRows)-mGap;
     for(i=0;i<mods.length;i++){
-      /* twelve of them, so six rows: a little tighter than the weapons */
-      var u=mods[i];c=upColour(u.id);r=unlkCell(i,2,80,37,4);
+      var u=mods[i];c=upColour(u.id);r=unlkCell(i,2,mTop,mH,mGap);
+      if(i===mods.length-1&&i%2===0)r.x=Math.round((W-r.w)/2);
       panel(r,c,'rgba(10,15,28,0.85)');
       ctx.fillStyle=c;ctx.fillRect(r.x,r.y,4,r.h);
-      txt(u.name+' MOD',r.x+12,r.y+5,'#ffffff');
-      txt('UNLOCKED',r.x+r.w-8-txtW('UNLOCKED'),r.y+5,'#5ce07a');
-      txt(MOD_LINE[u.id]||'',r.x+12,r.y+16,c);
+      var mp=Math.max(9,Math.min(11,Math.floor((mH-9)/3)));   /* line pitch */
+      var my0=Math.max(3,Math.floor((mH-(2*mp+7))/2));
+      txt(u.name+' MOD',r.x+12,r.y+my0,'#ffffff');
+      txt('UNLOCKED',r.x+r.w-8-txtW('UNLOCKED'),r.y+my0,'#5ce07a');
+      txt(MOD_LINE[u.id]||'',r.x+12,r.y+my0+mp,c);
       /* the ladder: what each rarity's card adds, in that rarity's colour */
       x=r.x+12;
       var ins=u.id==='field'?'INSTALL 5 FP':(u.id==='frame'?'INSTALL '+FRAME_BASE+' DMG':'');
-      if(ins){txt(ins,x,r.y+27,'#ffffff');x+=txtW(ins)+10;}
+      if(ins){txt(ins,x,r.y+my0+2*mp,'#ffffff');x+=txtW(ins)+10;}
       for(k=0;k<4;k++){
-        var lab='+'+u.vals[k]+'%';
-        txt(lab,x,r.y+27,RARITY[k].col);x+=txtW(lab)+10;
+        var lab='+'+u.vals[k]+upUnit(u.id);
+        txt(lab,x,r.y+my0+2*mp,RARITY[k].col);x+=txtW(lab)+10;
       }
     }
   }
@@ -8146,7 +8498,7 @@ function tutPopulate(){
    usually deals - shows that exactly not at all. Ascending down the table, so
    the colours and the numbers climb together as the eye travels. */
 function tutDeal(){
-  var list=shuffle(cardPool()).slice(0,CARDS),i,picked=[];
+  var list=shuffle(cardPool().filter(function(u){return !!u.vals;})).slice(0,CARDS),i,picked=[];
   /* Order them so the printed percentages climb as well as the colours. Each
      card shows its own stat's value at its own rarity, and those tables have
      different scales - a RARE crit card prints +5% while a COMMON damage card
@@ -8675,6 +9027,7 @@ function render(){
        by name, so it keeps the bar until the tutorial itself is redone. */
     if(state===TUT)drawHud();
     else drawRunHud();
+    drawStick();
     if(runAl<1)ctx.globalAlpha=runAl;
     /* The columns used to be drawn here, in the margins, before the screens
        that dim the field. They are drawn after those screens now - see
@@ -8719,6 +9072,7 @@ function render(){
   drawReadouts();
 
   if(chartOn())drawChartOverlay();
+  drawWTipLate();
   if(state===INFO)drawInfo();
   if(state===UNLK)drawUnlocks();
   if(state===TUT)drawTutorial();
@@ -8917,7 +9271,10 @@ window.__E={s:function(){return{state:state,PLAY:PLAY,wi:wi,level:level,secs:run
     if(window.__od){cancelAnimationFrame(window.__od);window.__od=0;}
     if(!on)return 0;
     (function f(){aliens=aliens.filter(function(a){if(a.__dummy){a.spd=0;}return a.__dummy;});
+      rocks=[];
       window.__od=requestAnimationFrame(f);})();return 1;},
+  /* is the straight line from the ship to a point clear of debris */
+  losTo:function(dx,dy){return losClear(ship.x+dx,ship.y+dy);},
   dummyHits:function(){return aliens.filter(function(a){return a.__dummy;})
     .map(function(a){return Math.round(a.maxHp-a.hp);});},
   dummyHp:function(){return aliens.filter(function(a){return a.__dummy;})
@@ -8972,7 +9329,8 @@ window.__E={s:function(){return{state:state,PLAY:PLAY,wi:wi,level:level,secs:run
      tallies what came up and at what rarity */
   realHands:function(n){
     var keepS=state,keepP=pendLv,keepA=autoPlay,keepL=autoLevel,i,j,c,o={n:n,card:{},rar:{},
-      dup:0,size:{},install:[0,0,0,0],owned:[0,0,0,0]};
+      dup:0,size:{},install:[0,0,0,0],owned:[0,0,0,0],wup:[0,0,0,0],mod:[0,0,0,0],
+      wstat:{},cardRar:{}};
     autoPlay=false;autoLevel=false;
     var _lv=sfx.level;sfx.level=function(){};
     for(i=0;i<n;i++){
@@ -8981,10 +9339,23 @@ window.__E={s:function(){return{state:state,PLAY:PLAY,wi:wi,level:level,secs:run
       for(j=0;j<choices.length;j++){c=choices[j];
         if(seen[c.u.id])o.dup++;seen[c.u.id]=1;
         o.card[c.u.id]=(o.card[c.u.id]||0)+1;
+        if(!o.cardRar[c.u.id])o.cardRar[c.u.id]=[0,0,0,0];o.cardRar[c.u.id][c.r]++;
+        if(c.u.kind==='wup'){o.wup[c.r]++;
+          if(!o.wstat[c.u.wid])o.wstat[c.u.wid]={};
+          o.wstat[c.u.wid][c.s]=(o.wstat[c.u.wid][c.s]||0)+1;}
+        else if(!isInstall(c.u)&&c.u.kind!=='filler')o.mod[c.r]++;
         if(isInstall(c.u)||c.u.kind==='filler')o.install[c.r]++;else o.owned[c.r]++;}
     }
     sfx.level=_lv;choices=null;state=keepS;pendLv=keepP;autoPlay=keepA;autoLevel=keepL;
     return o;},
+  /* a gun's own upgrade, straight in */
+  wgive:function(id,k,r){if(!WUP[k])return null;grantUpgrade(wupCard(id),r||0,k);
+    return wst[id];},
+  wstat:function(){var o={};W_ORDER.forEach(function(id){o[id]={fire:wFire(id),dmg:wDmg(id),
+    crit:wCrit(id),critd:wCritD(id),pierce:wPierce(id),n:wS(id).n,own:wS(id)};});
+    o.pierceMod=upPierce;return o;},
+  wtip:function(id){var r=wTipRect(id,loBoxRect(0,Math.max(0,loadW.indexOf(id))));
+    return {rect:r,rows:wTipRows(id)};},
   setUps:function(o){if('luck' in o)upLuck=o.luck;if('crit' in o)upCrit=o.crit;
     if('pick' in o)upPick=o.pick;if('thrust' in o)upThrust=o.thrust;
     if('field' in o)upField=o.field;return 1;},
@@ -9232,8 +9603,12 @@ window.__E={s:function(){return{state:state,PLAY:PLAY,wi:wi,level:level,secs:run
   openSet:function(){openSettings();return state;},
   nearLevel:function(){xp=Math.max(0,xpNeed-1);return [xp,xpNeed];},
   cards:function(){pendLv=Math.max(1,pendLv);openLevelUp();return state;},
-  deal:function(ids,rs){var i,u,p=[];
-    for(i=0;i<ids.length;i++){u=upById(ids[i]);if(u)p.push({u:u,r:(rs&&rs[i])||0});}
+  deal:function(ids,rs){var i,u,p=[],m;
+    for(i=0;i<ids.length;i++){
+      m=/^wu_([a-z]+):([a-z]+)$/.exec(ids[i]);
+      if(m){p.push({u:wupCard(m[1]),r:(rs&&rs[i])||0,s:m[2]});continue;}
+      u=upById(ids[i]);if(!u&&/^w_/.test(ids[i]))u=wcard(ids[i].slice(2));
+      if(u)p.push({u:u,r:(rs&&rs[i])||0});}
     choices=p;state=LEVELUP;lvlLock=0;luAnim=1;luT=1;
     return p.map(function(c){return [c.u.name,cardDetail(c)];});},
   dealt:function(){return choices?choices.map(function(c){
@@ -9312,7 +9687,8 @@ window.__E={s:function(){return{state:state,PLAY:PLAY,wi:wi,level:level,secs:run
    only READ are left alone, so looking does not cost a run its place. */
 (function(){
   var readOnly={s:1,map:1,chart:1,deck:1,mix:1,curve:1,wpn:1,near:1,kills:1,lu:1,
-                luBtns:1,bosses:1,head:1,shotLogGet:1,dummyHits:1,dummyHp:1,curseStats:1};
+                luBtns:1,bosses:1,head:1,shotLogGet:1,dummyHits:1,dummyHp:1,curseStats:1,
+                wstat:1,wtip:1,dealt:1,losTo:1};
   Object.keys(window.__E).forEach(function(k){
     var f=window.__E[k];
     if(typeof f!=='function'||readOnly[k])return;
