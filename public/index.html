@@ -1306,6 +1306,10 @@ var cam={x:0,y:0},vel={x:0,y:0};
    used to be read off the scout's own speed and came out at 104, which is
    not a number anyone would choose to print on a card. */
 var MAXV=100,ACC=Math.round(MAXV*6),DRAG=7.5;
+/* Braking when you steer against your own motion, per second, as a multiple
+   of top speed: full speed is gone in a thirtieth of a second. And how fast
+   sideways drift bleeds off while you steer, per second. */
+var BRAKE_K=30,TURN_DAMP=14;
 function camOX(){return Math.round(W/2-cam.x);}
 function camOY(){return Math.round(H/2-cam.y);}
 /* How far off-screen things happen, whatever shape the window is. */
@@ -1343,6 +1347,10 @@ function hullDmg(t){
   /* insanity: half its push again on what a touch costs */
   return Math.max(d,Math.round(d*(1+0.5*curse())));
 }
+/* What a boss's touch costs: 12 against a fresh hull of 10. Insanity adds
+   its half again, as it does to every other touch. */
+var BOSS_HIT=12;
+function bossDmg(){return Math.max(BOSS_HIT,Math.round(BOSS_HIT*(1+0.5*curse())));}
 function hearts(){return Math.ceil(hp/SEG);}
 /* A card screen can land with a rock already on top of you, and the time
    spent reading three cards is time you could not spend dodging. Half a
@@ -1366,7 +1374,9 @@ var aim=-Math.PI/2;   /* where the machine gun is pointing */
    to face its gun because the gun was the nose; the guns are turrets now and
    the hull turns to its own course. */
 var head=-Math.PI/2;
-var HEAD_TURN=13;      /* rad/s - a reversal swings round in about a quarter second */
+var HEAD_TURN=30;      /* rad/s - a reversal swings round in about a tenth of a second,
+                           keeping up with the course now that turns are quick
+                           (13, a quarter second, left the hull flying backwards) */
 var HEAD_MIN=8;        /* px/s - slower than this it keeps the heading it had */
 /* ================= the loadout =================
    What is fitted for this run: up to four weapons and four modifications,
@@ -1454,7 +1464,7 @@ function bulletDmg(){return DMG*upDmg;}
 function pct(m){return Math.round((m-1)*100);}
 
 /* ================= waves ================= */
-var VERSION='V2.138';
+var VERSION='V2.148';
 var MAXWAVE=100;
 /* Difficulty is carried by HP, speed, concurrency and spawn rate rather than
    by ever-longer waves, so a late wave is savage but still finishes. */
@@ -1694,34 +1704,39 @@ var LUCK_MIX=[[95,  4,  0.9, 0.1],
               [ 3, 18, 49,  30  ],
               [0.5, 5, 40,  54.5],
               [ 0,  0,  0, 100  ]];
+/* Item shards start kinder than upgrade cards (86 / 12 / 1.9 / 0.1 with no
+   luck at all) and then follow the same curve as luck rises - from 50% luck
+   up the two are identical. */
+var SHARD_MIX=[[86, 12, 1.9, 0.1]].concat(LUCK_MIX.slice(1));
 /* Fritsch-Carlson monotone cubic. Monotone is the whole point: an ordinary
    spline overshoots between anchors, and an overshoot here means a tier's
    odds DIPPING as luck rises - the one thing a luck curve must never do, and
    exactly the bug that was reported from play. */
-function luckAt(col,x){
+function luckAt(col,x,M){
+  M=M||LUCK_MIX;
   var n=LUCK_AT.length,k=0;
-  if(x<=LUCK_AT[0])return LUCK_MIX[0][col];
-  if(x>=LUCK_AT[n-1])return LUCK_MIX[n-1][col];
+  if(x<=LUCK_AT[0])return M[0][col];
+  if(x>=LUCK_AT[n-1])return M[n-1][col];
   while(x>LUCK_AT[k+1])k++;
   var h=LUCK_AT[k+1]-LUCK_AT[k];
-  var y0=LUCK_MIX[k][col],y1=LUCK_MIX[k+1][col],d=(y1-y0)/h;
-  var dl=k>0?(y0-LUCK_MIX[k-1][col])/(LUCK_AT[k]-LUCK_AT[k-1]):d;
-  var dr=k<n-2?(LUCK_MIX[k+2][col]-y1)/(LUCK_AT[k+2]-LUCK_AT[k+1]):d;
+  var y0=M[k][col],y1=M[k+1][col],d=(y1-y0)/h;
+  var dl=k>0?(y0-M[k-1][col])/(LUCK_AT[k]-LUCK_AT[k-1]):d;
+  var dr=k<n-2?(M[k+2][col]-y1)/(LUCK_AT[k+2]-LUCK_AT[k+1]):d;
   var m0=(dl*d<=0)?0:2*dl*d/(dl+d);
   var m1=(d*dr<=0)?0:2*d*dr/(d+dr);
   var t=(x-LUCK_AT[k])/h,t2=t*t,t3=t2*t;
   return y0*(2*t3-3*t2+1)+h*m0*(t3-2*t2+t)+y1*(-2*t3+3*t2)+h*m1*(t3-t2);
 }
-function rarityWeights(){
+function rarityWeights(M){
   var n=RARITY.length,L=Math.max(0,Math.min(LUCK_FULL,upLuck)),w=[],i,t=0,v;
   if(L>=LUCK_FULL){for(i=0;i<n;i++)w.push(0);w[n-1]=1;return w;}
-  for(i=0;i<n;i++){v=luckAt(i,L);if(!(v>0))v=0;w.push(v);t+=v;}
+  for(i=0;i<n;i++){v=luckAt(i,L,M);if(!(v>0))v=0;w.push(v);t+=v;}
   if(!(t>0)){for(i=0;i<n;i++)w[i]=0;w[0]=1;return w;}   /* never deal nothing */
   for(i=0;i<n;i++)w[i]/=t;
   return w;
 }
-function rollRarity(){
-  var w=rarityWeights(),tot=w[0]+w[1]+w[2]+w[3],r=Math.random()*tot,acc=0;
+function rollRarity(M){
+  var w=rarityWeights(M),tot=w[0]+w[1]+w[2]+w[3],r=Math.random()*tot,acc=0;
   for(var i=0;i<4;i++){acc+=w[i];if(r<acc)return i;}
   return 0;
 }
@@ -2052,7 +2067,8 @@ var stars=[];
 })();
 
 /* ================= state ================= */
-var MENU=0,PLAY=1,OVER=2,WIN=3,LEVELUP=4,SETTINGS=5,PICK=6,BOARD=7,INFO=8,TUT=9,UNLK=10,SALV=11;
+var MENU=0,PLAY=1,OVER=2,WIN=3,LEVELUP=4,SETTINGS=5,PICK=6,BOARD=7,INFO=8,TUT=9,UNLK=10,SALV=11,OPP=12;
+/* SHARD=13 is declared with the shard code */
 var state=MENU,infoBack=MENU;   /* HOW TO PLAY returns where it came from */
 var ship,aliens,bullets,rocks,parts,queue,wi,curw,conc,gap,spawnT,mplan,mT,blockT;
 var level,xp,xpNeed,pendLv,choices;
@@ -2126,7 +2142,7 @@ function setShowsRun(){return !fromMenu();}
    background and the page cannot disagree about whether a run is up. */
 function runBehind(){
   return state===PLAY||state===OVER||state===WIN||state===LEVELUP||state===TUT||
-         state===SALV||(state===SETTINGS&&setShowsRun());
+         state===SALV||state===SHARD||(state===SETTINGS&&setShowsRun());
 }
 function setRowGap(n){
   /* Paused mid-run, the run's readouts sit between the heading and the
@@ -2262,10 +2278,10 @@ function gpRows(){
      answering to it - a new player picking the one that sounds like a lesson
      and getting a reference table of card values instead. */
   r.push(['CARD GUIDE','']);
-  /* Last, below HOW TO PLAY, because HOW TO PLAY was put directly under AUTO
-     LEVEL on purpose and nothing should come between them. And only from the
-     menu: this starts a fresh run, so offering it mid-run would be a button
-     that silently throws away the run behind it. */
+  /* Moved off the home screen to make room for THE OPPOSITION. Only from the
+     menu: each starts a fresh run, so offering them mid-run would be buttons
+     that silently throw away the run behind them. */
+  if(fromMenu())r.push(['TUTORIAL',''],['AI RUN','']);
   return r;
 }
 /* The AUTO LEVEL caption used to hang under whatever row happened to be last.
@@ -2300,6 +2316,13 @@ function pfActivate(i){
 function gpRect(i){
   var h=30,gap=12,n=gpRows().length,ca=gpCapAfter();
   var pad=(ca>=0&&ca<n-1)?GP_CAP:0;        /* only when something is below it */
+  /* Six rows from the menu now. They must end above BACK, so the gaps close
+     first and then the rows themselves give a little, as the menu's do. */
+  var avail=(H-62)-80;
+  if(n*h+(n-1)*gap+pad>avail){
+    gap=Math.max(4,Math.floor((avail-pad-n*h)/Math.max(1,n-1)));
+    if(n*h+(n-1)*gap+pad>avail)h=Math.max(22,Math.floor((avail-pad-(n-1)*gap)/n));
+  }
   var tot=n*h+(n-1)*gap+pad;
   var top=Math.max(80,Math.round((H-56-tot)/2));
   return {x:UI_X+22,y:top+i*(h+gap)+((ca>=0&&i>ca)?pad:0),w:212,h:h};
@@ -2320,6 +2343,10 @@ function gpActivate(i){
     try{localStorage.setItem('vr_msteer',mouseSteer?'1':'0');}catch(e){}}
   else if(lab==='CARD GUIDE'){sfx.open();infoBack=SETTINGS;state=INFO;}
   else if(lab==='FULL SCREEN')toggleFS();
+  else if(lab==='TUTORIAL'){sfx.open();setPage=0;tutStart();}
+  /* reset() clears autoPlay - it is the one caller that wants it back.
+     testRun is what keeps it off the leaderboard: the board is for people. */
+  else if(lab==='AI RUN'){sfx.open();setPage=0;testRun=true;reset();autoPlay=true;}
 }
 /* Dispatched on the row's label, not its position. The list differs between
    the menu and a paused run and has been reordered more than once; an
@@ -2793,6 +2820,7 @@ function reset(){
   level=1;xp=0;xpNeed=xpForLevel(1);pendLv=0;choices=null;
   upFire=1;upDmg=1;upLuck=0;upCrit=0;upCritD=1.1;upXp=1;shield=false;dnums=[];ups=[];
   upCurse=0;upFrame=0;upPierce=0;wstReset();refreshLeft=REFRESH_MAX;
+  itemsReset();
   botEx=null;botExT=-99;botRA=null;botRT=-99;botStk.t=-99;botStk.until=-1;botStk.last=-99;
   stick.on=false;stick.id=null;wTipPin=null;
   upPick=0;upThrust=0;upHull=1;upField=0;sh=0;shRe=0;
@@ -2972,7 +3000,7 @@ function updateWrecks(dt){
     if(!w.done&&!inside&&Math.hypot(ship.x-w.x,ship.y-w.y)<=WRECK_R)inside=w;}
   salvW=inside;
   if(!inside||respawnT>0)return;
-  inside.prog=Math.min(WRECK_T,inside.prog+dt);
+  inside.prog=Math.min(WRECK_T,inside.prog+dt*salvRate());   /* SALVAGING TOOL */
   if(inside.prog>=WRECK_T){inside.done=true;salvDone++;salvW=null;openSalvage();}
 }
 /* Three parts, drawn evenly from every stat that a step could still raise,
@@ -3010,6 +3038,375 @@ function applySalvage(i,force){
   if(pendLv>0)openLevelUp();
   return true;
 }
+
+/* ================= fragments, shards and items =================
+   Every kill pays FRAGMENTS straight into the counter under the minimap -
+   nothing to fly over and collect. Enough of them fuse into a SHARD, and a
+   shard cracks open into an ITEM. The first shard takes 10 fragments and
+   each one after takes a quarter more than the last. An item's rarity rolls
+   on the same luck curve as the cards, and there is one item per rarity for
+   now, so luck decides which item you get. A second copy of an item stacks:
+   its effect again, and SUPPORT INBOUND sends another pair of ships.
+   All of it lasts the run and no longer. */
+var FRAG={scout:1,drone:2,brute:4,mite:1,splitter:3,bulwark:4,diver:3,
+          carapace:4,knitter:3,phantom:3,colossus:8};
+var FRAG_BOSS=25,SHARD_FIRST=100,SHARD_GROW=1.10;
+var FRAG_COL='#ff5fd2',FRAG_DK='#a81f85',FRAG_HI='#ffd6f3';
+var frags=0,fragsTot=0,shardNeed=SHARD_FIRST,shardsGot=0,shardQ=0,fragBump=0;
+var ITEMS=[
+  {id:'salvtool',  name:'SALVAGING TOOL',   r:0,
+   txt:'SALVAGE WRECKS 10% FASTER.',more:'EACH ONE YOU OWN: ANOTHER 10%.',
+   art:{pal:{L:'#eef3f8',M:'#a7b1be',D:'#5e6775',R:'#ff6a4a',r:'#b0321f',K:'#3a404b'},
+     rows:['.......LM...','......LM..M.','......MD..MD','.......D.MD.','......LMMD..','.....LMDD...','....LMD.....','...RRD......','..RRr.......','.RRr........','RRr.........','Rr..........']}},
+  {id:'ballistic', name:'BALLISTIC BULLETS', r:0,
+   txt:'EVERY WEAPON DOES 10% MORE DAMAGE.',more:'EACH ONE YOU OWN: ANOTHER 10%.',
+   art:{pal:{U:'#ffd29a',T:'#e8893a',t:'#a5531c',W:'#fff2b0',Y:'#f0c84a',y:'#b48a26',Z:'#7a5a16'},
+     rows:['..UT........','.UTTt...UT..','.UTTt..UTTt.','.WYYy..UTTt.','.WYYy..WYYy.','.WYYy..WYYy.','.WYYy..WYYy.','.WYYy..WYYy.','.yyyy..WYYy.','ZZZZZZ.yyyy.','......ZZZZZZ','............']}},
+  {id:'booster',   name:'BOOSTER SURGE',     r:0,
+   txt:'ADDS 15% TO YOUR THRUSTER, FOR A HIGHER TOP SPEED.',more:'EACH ONE YOU OWN: ANOTHER 15%, UP TO THE 100% CAP.',
+   art:{pal:{W:'#eef3f8',w:'#9fb0c4',B:'#6fc0ff',b:'#1f5fbf',R:'#ff5a4a',r:'#a8281e',Y:'#fff0a0',O:'#ffb03a',F:'#ff6a1a'},
+     rows:['.....Ww.....','....WWww....','....WBBw....','....WbBw....','....WWWw....','...RWWWwr...','..RRWWWwrr..','..Rr.ww.rr..','....YYOF....','....OYOF....','.....OF.....','.....F......']}},
+  {id:'laser',     name:'LASER FOCUS',       r:0,
+   txt:'ADDS 5% CRIT CHANCE TO EVERY WEAPON.',more:'EACH ONE YOU OWN: ANOTHER 5%.',
+   art:{pal:{R:'#ff4040',r:'#a81e1e',G:'#ffe0e0',K:'#c9d1db',k:'#6a7484'},
+     rows:['....RRRR....','..RR.KK.RR..','.R...KK...r.','.R........r.','R....rr....r','RKK.rGRr.kkr','RKK.rRRr.kkr','R....rr....r','.R........r.','.R...kk...r.','..rr.kk.rr..','....rrrr....']}},
+  {id:'rage',      name:'RAGE ROUNDS',       r:0,
+   txt:'EVERY WEAPON FIRES 10% FASTER.',more:'EACH ONE YOU OWN: ANOTHER 10%.',
+   art:{pal:{U:'#ffd29a',T:'#e8893a',t:'#a5531c',Y:'#fff0a0',O:'#ffb03a',F:'#ff5a1a',R:'#c81e1e'},
+     rows:['............','............','R...F.......','.RF..OO.tUU.','R.FOOYYtTTUU','.FOOYYYtTTTU','.FOOYYYtTTTt','R.FOOYYtTTtt','.RF..OO.ttt.','R...F.......','............','............']}},
+  {id:'clover',    name:'COSMO CLOVER',      r:0,
+   txt:'ADDS 10% LUCK: RARER CARDS AND RARER ITEM SHARDS.',more:'EACH ONE YOU OWN: ANOTHER 10%.',
+   art:{pal:{G:'#5ed426',g:'#2f8a14',H:'#b4f27c',S:'#8fe9ff',s:'#c86bff'},
+     rows:['.gGGg.gGGg.S','gGHHGgGHHGgs','gGHGGgGGHGg.','.gGGGgGGGg..','..ggGgGgg...','.gGGGgGGGg..','gGHGGgGGHGg.','gGHHGgGHHGg.','.gGGg.gGGg..','.....g......','s...g.......','...g........']}},
+  {id:'rhull',     name:'REINFORCED HULL',   r:0,
+   txt:'ADDS 10% HULL INTEGRITY. THE NEW HULL ARRIVES ALREADY REPAIRED.',more:'EACH ONE YOU OWN: ANOTHER 10%.',
+   art:{pal:{k:'#3a404b',L:'#d7dee8',M:'#9aa4b2',D:'#5e6775',R:'#3a404b',G:'#3fe08e',g:'#1f8a55',W:'#ffffff'},
+     rows:['.kkkkkkkkkk.','kLLLLLLLMMMk','kLRLLLLLMRMk','kLLLLGGLMMMk','kLLLLGGLMMMk','kLGGGGGGGGMk','kLggggggggMk','.kLLLGgLMMk.','.kLRLGgMMRk.','..kLLMMMMk..','...kLMMDk...','....kkkk....']}},
+  {id:'acoil',     name:'ATTRACTOR COIL',    r:0,
+   txt:'ADDS 15% PICKUP RANGE.',more:'EACH ONE YOU OWN: ANOTHER 15%, UP TO THE 100% CAP.',
+   art:{pal:{B:'#8fe9ff',b:'#3fa0d0',S:'#d7dee8',s:'#7d8794',C:'#e8893a',c:'#a5531c',H:'#ffd29a',k:'#3a404b',K:'#5e6775'},
+     rows:['B..b....b..B','.b.sSSSSs.b.','..sSSSSSSs..','.B.sssssss.B','....cHHc....','....cCCc....','....cHHc....','....cCCc....','....cHHc....','....cCCc....','..kKKKKKKk..','.kkkkkkkkkk.']}},
+  {id:'datacore',  name:'DATA CORE',         r:0,
+   txt:'ADDS 10% XP GAIN.',more:'EACH ONE YOU OWN: ANOTHER 10%.',
+   art:{pal:{y:'#e8c04a',K:'#1d2433',k:'#2e3850',c:'#1f8a8a',C:'#19d0c8',W:'#d8fffb'},
+     rows:['..y.y.y.y...','.KKKKKKKKK..','yKkkkkkkkKy.','.KkcccccckK.','yKkcCCCCckKy','.KkcCWWCckK.','yKkcCWWCckKy','.KkcCCCCckK.','yKkcccccckKy','.KkkkkkkkkK.','..KKKKKKKK..','...y.y.y.y..']}},
+  {id:'hollow',    name:'HOLLOW POINTS',     r:0,
+   txt:'ADDS 10% CRIT DAMAGE.',more:'EACH ONE YOU OWN: ANOTHER 10%.',
+   art:{pal:{U:'#ffd29a',T:'#e8893a',t:'#a5531c',K:'#2a1608'},
+     rows:['...ttTTtt...','..tTUUUUTt..','.tTU.UU.UTt.','.TUU.KK.UUT.','tTU.KKKK.UTt','tTUUKKKKUUTt','tTT.KKKK.TTt','.TTT.KK.TTt.','.tTT.TT.TTt.','..tTTTTTTt..','...tttttt...','............']}},
+  {id:'capcell',   name:'CAPACITOR CELL',    r:0,
+   txt:'ADDS 5 FP TO YOUR FORCE FIELD. NO FIELD YET? IT GIVES YOU ONE WITH 5 FP.',more:'EACH ONE YOU OWN: ANOTHER 5 FP.',
+   art:{pal:{S:'#c9d1db',s:'#7d8794',P:'#b08cff',p:'#6a4ab8',W:'#ffffff',D:'#2e2350'},
+     rows:['....SSSs....','..SSSSSSSs..','..PPPPPPPp..','..PPPPWPPp..','..PPPWWPPp..','..PPWWPPPp..','..PWWWWWPp..','..PPPWWPPp..','..PPWWPPPp..','..PPWPPPPp..','..pppppppp..','..SSSSSSSs..']}},
+  {id:'spikes',    name:'KNOCKOFF SPIKES',   r:0,
+   txt:'ADDS 10% DEFENSIVE FRAME DAMAGE. NO FRAME YET? THEY BOLT ON A FLIMSY ONE AT HALF STRENGTH.',more:'EACH ONE YOU OWN: ANOTHER 10%.',
+   art:{pal:{L:'#e6ecf2',M:'#9aa4b2',D:'#5e6775',O:'#ff8a2b',o:'#b85a12',W:'#ffffff'},
+     rows:['.....L......','..L..M..L...','...MLMMD....','.LMMLLMMDL..','..MLLMMMD...','LMMMMMMDDDM.','..DMMMDDD...','.MDDMDDDDM..','...DDDDD.OOO','..M..D..OOWO','.....M..OOOO','.........ooo']}},
+  {id:'fragmentor',name:'FRAGMENTOR',       r:1,
+   txt:'EARN 15% MORE FRAGMENTS FROM EVERY KILL.',more:'EACH ONE YOU OWN: ANOTHER 15%.',
+   art:{pal:{P:'#ff5fd2',p:'#a81f85',H:'#ffd6f3',Y:'#ffe066',y:'#c9a020'},
+     rows:['....H.......','...HPp...Y..','...HPp..YYY.','..HPPpp..Y..','..HPPpp.....','H.HPPpp.H...','Pp.HPp.HPp..','Pp.HPp.HPp..','HPp.p..HPPp.','HPp...HPPpp.','.p....HPPpp.','.......pp...']}},
+  {id:'support',   name:'SUPPORT INBOUND',  r:2,
+   txt:'TWO MINI SHIPS FLY AT YOUR SIDES WITH MINI MACHINE GUNS. THEY USE YOUR DAMAGE, FIRE RATE AND CRITS, BUT NEVER PIERCE.',
+   more:'EACH ONE YOU OWN: TWO MORE SHIPS.',
+   art:{pal:{S:'#c9d1db',s:'#7d8794',I:'#6fc0ff',E:'#ffb03a',e:'#ff6a1a'},
+     rows:['..S.........','.SIS........','.SIS.....S..','SSISS...SIS.','SsIsS...SIS.','S.s.S..SSISS','.E.E...SsIsS','.e.e...S.s.S','........E.E.','........e.e.','............','............']}},
+  {id:'attract',   name:'ATTRACTION DEVICE',r:3,
+   txt:'EVERY 6 SECONDS IT PULLS IN EVERY XP GEM ON THE MAP.',more:'EACH ONE YOU OWN: A SECOND SOONER (DOWN TO EVERY 2).',
+   art:{pal:{R:'#ff4a4a',r:'#a81e1e',W:'#eef3f8',w:'#9fb0c4',B:'#8fe9ff',b:'#3fa0d0'},
+     rows:['..B......B..','.b.B....B.b.','..b......b..','.WWw....WWw.','.WWw....WWw.','.RRr....RRr.','.RRr....RRr.','.RRr....RRr.','.RRRr..RRRr.','..RRRRRRRr..','...rrrrrr...','............']}}];
+function itemsZero(){var o={};for(var i=0;i<ITEMS.length;i++)o[ITEMS[i].id]=0;return o;}
+var itemN=itemsZero();
+/* What an item does the moment you get it, for the ones that are a stat.
+   Same scale as the cards: +10% damage is the same +0.10x a card's +10%
+   would be, and the thruster is the same THRUSTER % the mod shows. */
+var ITEM_FX={
+  ballistic:function(){upDmg+=0.10;},
+  booster:  function(){upThrust=Math.min(PCT_FULL,upThrust+15);},
+  laser:    function(){upCrit=Math.min(PCT_FULL,upCrit+5);},
+  rage:     function(){upFire+=0.10;},
+  clover:   function(){upLuck=Math.min(LUCK_FULL,upLuck+10);},
+  /* the extra hull arrives filled, the same as a hull card's */
+  rhull:    function(){var was=hpMax();upHull+=0.10;hp+=hpMax()-was;},
+  acoil:    function(){upPick=Math.min(PCT_FULL,upPick+15);},
+  datacore: function(){upXp+=0.10;},
+  hollow:   function(){upCritD+=0.10;},
+  /* +5 FP on top of a field, or a 5 FP field of your own - no mod slot,
+     the same as a salvaged one */
+  capcell:  function(){upField=(upField>0?upField+5/FIELD_BASE:1);sh=shMax();},
+  /* +10% on top of a frame, or a frame at half a fitted one's strength */
+  spikes:   function(){upFrame=(upFrame>0?upFrame+0.10:0.5);}};
+function gainItem(it){itemN[it.id]=(itemN[it.id]||0)+1;if(ITEM_FX[it.id])ITEM_FX[it.id]();}
+function itemsOwned(){return ITEMS.filter(function(it){return itemN[it.id]>0;});}
+function itemById(id){for(var i=0;i<ITEMS.length;i++)if(ITEMS[i].id===id)return ITEMS[i];return null;}
+function salvRate(){return 1+0.10*itemN.salvtool;}
+function fragMult(){return 1+0.15*itemN.fragmentor;}
+function attractGap(){return Math.max(2,6-(itemN.attract-1));}
+function itemsReset(){
+  frags=0;fragsTot=0;shardNeed=SHARD_FIRST;shardsGot=0;shardQ=0;fragBump=0;
+  itemN=itemsZero();
+  escorts=[];attT=0;attRings=[];shardItem=null;
+}
+/* paid on the kill. Kept as a fraction so the FRAGMENTOR's 15% is never
+   rounded away on a one-fragment scout; the counter shows whole ones. */
+function gainFrags(t){
+  var v=(t.boss?FRAG_BOSS:(FRAG[t.key]||1))*fragMult();
+  frags+=v;fragsTot+=v;fragBump=0.18;
+  while(frags>=shardNeed){
+    frags-=shardNeed;shardQ++;
+    shardNeed=Math.round(shardNeed*SHARD_GROW);
+  }
+}
+
+/* ---- the reveal ----
+   The fragments leave the counter and stream to the middle of the screen,
+   spiral in and fuse into a shard, which glows, flashes and cracks open on
+   the item. It waits for a tap - the run is frozen behind it. */
+var SHARD=13,shardT=0,shardItem=null,shardR=0,SHARD_READY=1.9,shardForce=-1,shardForceId=null;
+function openShard(){
+  shardQ--;shardsGot++;
+  shardR=shardForce>=0?shardForce:rollRarity(SHARD_MIX);shardForce=-1;
+  var pool=ITEMS.filter(function(it){return it.r===shardR;});
+  shardItem=shardForceId?itemById(shardForceId):pool[Math.floor(Math.random()*pool.length)];
+  if(shardForceId)shardR=shardItem.r;
+  shardForceId=null;
+  gainItem(shardItem);
+  state=SHARD;shardT=0;sfx.level();
+  if(stick)stick.on=false;
+}
+function closeShard(){
+  if(state!==SHARD)return;
+  shardItem=null;
+  invT=Math.max(invT,LVL_INVULN);lvlInvT=LVL_INVULN;
+  state=PLAY;sfx.pick();
+  if(shardQ>0)return;                  /* the next one opens on the next frame */
+  if(pendLv>0)openLevelUp();
+}
+/* the counter's icon, where the fragments come from */
+function fragIconAt(){
+  var G=gearRect();return {x:G.x-6-txtW(fragTxt())-10,y:G.y+15};
+}
+function fragTxt(){return Math.floor(frags)+'/'+shardNeed;}
+/* a fragment, drawn by hand so it can be any size: a pink crystal with a
+   light face and a dark one */
+function drawFrag(x,y,s,a){
+  var k=Math.max(1,Math.round(s));
+  ctx.globalAlpha=(a===undefined?1:a);
+  ctx.fillStyle=FRAG_DK;
+  ctx.fillRect(Math.round(x-k),Math.round(y-3*k),2*k,6*k);
+  ctx.fillRect(Math.round(x-2*k),Math.round(y-2*k),4*k,4*k);
+  ctx.fillStyle=FRAG_COL;
+  ctx.fillRect(Math.round(x-k),Math.round(y-3*k),k,5*k);
+  ctx.fillRect(Math.round(x-2*k),Math.round(y-k),2*k,2*k);
+  ctx.fillStyle=FRAG_HI;
+  ctx.fillRect(Math.round(x-k),Math.round(y-2*k),k,2*k);
+  ctx.globalAlpha=1;
+}
+/* under the minimap, beside the gear: the crystal, then how many you have
+   of how many the next shard takes, with a thin bar under it */
+function drawFragHud(){
+  if(!mmShown()||state===TUT)return;
+  var G=gearRect(),t=fragTxt(),tw=txtW(t),tx=G.x-6-tw,cy=G.y+15,
+      b=fragBump>0?1:0,f=Math.min(1,frags/shardNeed);
+  drawFrag(tx-10,cy,2+b);
+  txt(t,tx,cy-4,b?'#ffffff':FRAG_HI);
+  ctx.fillStyle='#2a1631';ctx.fillRect(tx,cy+5,tw,2);
+  ctx.fillStyle=FRAG_COL;ctx.fillRect(tx,cy+5,Math.round(tw*f),2);
+}
+function shardCol(){return RARITY[shardR].col;}
+function easeOut(k){k=Math.max(0,Math.min(1,k));return 1-Math.pow(1-k,3);}
+function drawShard(){
+  var T=shardT,cx=W/2,cy=Math.round(H/2)-40,src=fragIconAt(),i,k,a,px,py,mx,my,
+      N=12,col=shardCol();
+  ctx.fillStyle='rgba(3,4,10,'+Math.min(0.78,T*2.2)+')';ctx.fillRect(0,0,W,H);
+  /* 1: the fragments stream in from the counter */
+  if(T<1.0){
+    for(i=0;i<N;i++){
+      k=easeOut((T-i*0.035)/0.55);if(k<=0)continue;
+      a=(i/N)*Math.PI*2+T*5;
+      mx=(src.x+cx)/2+(i%2?-1:1)*60;my=(src.y+cy)/2+40;
+      px=(1-k)*(1-k)*src.x+2*(1-k)*k*mx+k*k*cx;
+      py=(1-k)*(1-k)*src.y+2*(1-k)*k*my+k*k*cy;
+      /* once arrived, they circle in tighter and tighter */
+      var sp=Math.max(0,(T-0.55)/0.45),rad=(1-sp)*26*Math.min(1,k*1.4);
+      if(k>=1){px=cx+Math.cos(a)*rad;py=cy+Math.sin(a)*rad;}
+      drawFrag(px,py,2,Math.min(1,k*3)*(1-Math.max(0,(T-0.85)/0.15)));
+    }
+  }
+  /* 2: the shard grows where they meet, glowing */
+  if(T>=0.55){
+    var g=easeOut((T-0.55)/0.5),pulse=0.5+0.5*Math.sin(T*18),
+        s=Math.max(2,Math.round(2+4*g)),cracked=T>=1.2;
+    if(!cracked){
+      for(i=0;i<28;i++){a=i/28*Math.PI*2;
+        ctx.globalAlpha=0.25+0.35*pulse;ctx.fillStyle=FRAG_HI;
+        ctx.fillRect(Math.round(cx+Math.cos(a)*(22+8*g)),Math.round(cy+Math.sin(a)*(22+8*g)),1,1);}
+      ctx.globalAlpha=1;
+      drawFrag(cx,cy,s,g);
+    }else{
+      /* 3: a flash, and the shard bursts into its rarity's colour */
+      var e=Math.min(1,(T-1.2)/0.5);
+      for(i=0;i<16;i++){a=i/16*Math.PI*2+0.3;
+        ctx.globalAlpha=Math.max(0,1-e);ctx.fillStyle=i%2?col:'#ffffff';
+        ctx.fillRect(Math.round(cx+Math.cos(a)*e*70)-1,Math.round(cy+Math.sin(a)*e*70)-1,3,3);}
+      ctx.globalAlpha=1;
+    }
+    if(T>=1.2&&T<1.4){ctx.globalAlpha=(1-(T-1.2)/0.2)*0.55;ctx.fillStyle='#ffffff';
+      ctx.fillRect(0,0,W,H);ctx.globalAlpha=1;}
+  }
+  /* 4: the item */
+  if(T>=1.25)drawShardCard(Math.min(1,(T-1.25)/0.3));
+  /* pulses rather than blinks, so it is never simply not there */
+  if(T>=SHARD_READY){
+    ctx.globalAlpha=0.55+0.45*Math.sin((T-SHARD_READY)*5);
+    txt(hasMouse()?'CLICK OR PRESS ANY KEY':'TAP TO CONTINUE',W/2,H-30,'#9fb4cf',true);
+    ctx.globalAlpha=1;
+  }
+}
+/* Sized to what it says, and placed so the icon sits exactly where the shard
+   formed: the shard cracks open and the item is what was inside it. */
+function shardCardRect(){var w=Math.min(W-80,320),n=shardItem?wrapPlain(shardItem.txt,w-28).length:1;
+  return {x:Math.round((W-w)/2),y:Math.round(H/2)-40-36,w:w,h:102+n*10+22};}
+/* Centred, like something being presented: the icon big at the top, what
+   kind of item it is in its rarity's colour, the name large, what it does,
+   and whether it is new or another of one you already hold. */
+function drawShardCard(k){
+  var it=shardItem;if(!it)return;
+  var c=shardCardRect(),col=shardCol(),y,ls,j,n=itemN[it.id],cx=c.x+c.w/2,
+      sc=1+0.25*(1-easeOut(k));
+  ctx.save();
+  ctx.globalAlpha=k;
+  ctx.translate(cx,c.y+c.h/2);ctx.scale(sc,sc);ctx.translate(-cx,-(c.y+c.h/2));
+  panel(c,col,'#0a0f1c');
+  ctx.fillStyle=col;ctx.fillRect(c.x,c.y,c.w,3);
+  ctx.fillStyle='#070a12';ctx.fillRect(Math.round(cx-24),c.y+12,48,48);
+  drawItemIcon(it,Math.round(cx-18),c.y+18,3);
+  txt(RARITY[shardR].k+' ITEM',cx,c.y+68,col,true);
+  txtBig(it.name,cx,c.y+80,'#ffffff',2);
+  ls=wrapPlain(it.txt,c.w-28);
+  y=c.y+102;
+  for(j=0;j<ls.length;j++){txt(ls[j],cx,y,'#c9d6e8',true);y+=10;}
+  txt(n>1?('YOU HAVE '+n+' - '+it.more):'NEW - YOURS FOR THE REST OF THE RUN.',
+      cx,c.y+c.h-16,n>1?'#ffd34d':'#55708f',true);
+  ctx.restore();
+}
+/* a one-colour icon at any whole scale */
+/* An item's picture: twelve by twelve, in its own colours, k to a pixel. */
+var ITEM_PX=12;
+function drawItemIcon(it,x,y,k){
+  var A=it.art,r,q,ch;
+  for(r=0;r<A.rows.length;r++)for(q=0;q<A.rows[r].length;q++){
+    ch=A.rows[r][q];if(ch==='.')continue;
+    ctx.fillStyle=A.pal[ch];ctx.fillRect(x+q*k,y+r*k,k,k);}
+}
+/* The mods' pictures: nine by nine, one colour - the mod's own. */
+var MOD_ICON={'fire': ['...###...', '....#....', '..#####..', '.#..#..#.', '#...#...#', '#...##..#', '#.......#', '.#.....#.', '..#####..'], 'dmg': ['....#....', '...###...', '...###...', '...###...', '...###...', '...###...', '.#######.', '....#....', '...###...'], 'luck': ['#########', '#.......#', '#.#...#.#', '#.......#', '#...#...#', '#.......#', '#.#...#.#', '#.......#', '#########'], 'crit': ['..#####..', '.#.....#.', '#..###..#', '#.#...#.#', '#.#.#.#.#', '#.#...#.#', '#..###..#', '.#.....#.', '..#####..'], 'critd': ['.....###.', '....###..', '...###...', '..######.', '....###..', '...###...', '..##.....', '.##......', '.#.......'], 'xp': ['.........', '..#####..', '.##.#.##.', '#########', '.#######.', '..#####..', '...###...', '....#....', '.........'], 'pick': ['.........', '.........', '.#.....#.', '..#...#..', '###.#.###', '..#...#..', '.#.....#.', '.........', '.........'], 'thrust': ['....#....', '...##....', '...###...', '..####.#.', '..#####..', '.###.###.', '.##...##.', '.##...##.', '..#####..'], 'hull': ['.........', '.##...##.', '####.####', '#########', '#########', '.#######.', '..#####..', '...###...', '....#....'], 'field': ['#########', '#.......#', '#.......#', '#.......#', '#.......#', '.#.....#.', '..#...#..', '...#.#...', '....#....'], 'curse': ['..#####..', '.#######.', '##..#..##', '##..#..##', '#########', '.###.###.', '..#####..', '..#.#.#..', '.........'], 'frame': ['#...#...#', '.#..#..#.', '..#####..', '.##...##.', '###...###', '.##...##.', '..#####..', '.#..#..#.', '#...#...#'], 'pierce': ['...#.....', '...#.....', '...#..#..', '...#...#.', '#########', '...#...#.', '...#..#..', '...#.....', '...#.....']};
+function drawModIcon(id,x,y,k,col){if(MOD_ICON[id])drawIconK(MOD_ICON[id],x,y,col||upColour(id),k);}
+function drawIconK(icon,x,y,col,k){
+  ctx.fillStyle=col;
+  for(var r=0;r<icon.length;r++)for(var q=0;q<icon[r].length;q++)
+    if(icon[r][q]==='#')ctx.fillRect(x+q*k,y+r*k,k,k);
+}
+
+/* ---- SUPPORT INBOUND: the escorts ----
+   Grey mini ships holding station off your wings, the first pair closest and
+   each pair after a little wider and a little further back. Each carries a
+   mini machine gun: the machine gun's own rate of fire, a tenth of its
+   damage - 1 against its 10 - and YOUR damage, fire rate, crit chance and
+   crit damage on top, whenever you took them. Never the machine gun's own
+   upgrade cards, and never pierce: the rounds are too small. */
+var escorts=[],ESC_K=0.1,ESC=null;
+var ESC_ROWS=['....S....','...SIS...','...SIS...','..SSISS..','.SSsIsSS.','SSs.s.sSS','S..sss..S','...E.E...'];
+function escSprite(){
+  if(!ESC)ESC=rotorMake(mk(ESC_ROWS),true);
+  return ESC;
+}
+function updateEscorts(dt){
+  var n=2*itemN.support,i,e,hd=headDrawn(),fx=Math.cos(hd),fy=Math.sin(hd),rx=-fy,ry=fx,
+      tx,ty,k=Math.min(1,dt*14),tg=null,gap=1/(FIRE_RATE*upFire);
+  while(escorts.length<n){
+    i=escorts.length;
+    escorts.push({side:i%2?1:-1,rank:Math.floor(i/2),x:ship.x,y:ship.y,t:Math.random()*gap,ang:hd});
+  }
+  if(!n)return;
+  if(respawnT<=0)tg=pickClosest(true);
+  for(i=0;i<escorts.length;i++){
+    e=escorts[i];
+    tx=ship.x+rx*(25+e.rank*13)*e.side-fx*(3+e.rank*7);
+    ty=ship.y+ry*(25+e.rank*13)*e.side-fy*(3+e.rank*7);
+    e.x+=(tx-e.x)*k;e.y+=(ty-e.y)*k;
+    if(!tg){e.ang=hd;e.t=Math.max(e.t-dt,0);continue;}
+    e.ang=Math.atan2((tg.y+tg.t.h/2)-e.y,tg.x-e.x);
+    e.t-=dt;
+    while(e.t<=0){
+      bullets.push({x:e.x+Math.cos(e.ang)*5,y:e.y+Math.sin(e.ang)*5,
+        vx:Math.cos(e.ang)*BULLET_SPD,vy:Math.sin(e.ang)*BULLET_SPD,w:'esc',
+        d:DMG*ESC_K*upDmg,ttl:0,cc:upCrit,cm:upCritD,pc:0,hit:null});
+      e.t+=gap;
+    }
+  }
+}
+function drawEscorts(){
+  if(!escorts.length)return;
+  var P=escSprite(),i,e;
+  for(i=0;i<escorts.length;i++){e=escorts[i];rotorDraw(P,e.ang,Math.round(e.x),Math.round(e.y));}
+}
+
+/* ---- ATTRACTION DEVICE ----
+   On its timer a ring goes out from the ship and every XP gem on the map
+   comes home, however far away it is lying. */
+var attT=0,attRings=[];
+function updateAttract(dt){
+  for(var i=attRings.length-1;i>=0;i--){attRings[i].t+=dt;if(attRings[i].t>=0.6)attRings.splice(i,1);}
+  if(!itemN.attract||respawnT>0)return;
+  attT+=dt;
+  if(attT<attractGap())return;
+  attT=0;
+  for(i=0;i<gems.length;i++)gems[i].vac=true;
+  attRings.push({t:0});
+}
+function drawAttract(){
+  for(var i=0;i<attRings.length;i++){
+    var k=attRings[i].t/0.6,rad=12+k*260,n=Math.round(rad*1.6),j,an;
+    ctx.globalAlpha=Math.max(0,1-k)*0.8;ctx.fillStyle=C_XP;
+    for(j=0;j<n;j++){an=j/n*Math.PI*2;
+      ctx.fillRect(Math.round(ship.x+Math.cos(an)*rad),Math.round(ship.y+Math.sin(an)*rad),1,1);}
+  }
+  ctx.globalAlpha=1;
+}
+
+/* ---- the items you hold, in the build column under the mods ---- */
+/* Only what you own, five to a row and two rows at most - there are more
+   items than would ever fit as a slot each. A tenth kind and up folds into
+   the last box as +N. The number in a corner is how many of that one. */
+var IP_BOX=17,IP_GAP=2,IP_PER=5;
+function itemsPaneRows(){return Math.min(2,Math.max(1,Math.ceil(itemsOwned().length/IP_PER)));}
+function itemsPaneRect(){
+  var L=loadoutRect(),n=itemsPaneRows();
+  return {x:L.x,y:L.y+L.h+5,w:L.w,h:LO_HEAD+n*IP_BOX+(n-1)*IP_GAP};
+}
+function drawItemsPane(){
+  var R=itemsPaneRect(),own=itemsOwned(),slots=itemsPaneRows()*IP_PER,i,it,n,r,col,cs,
+      bw=Math.floor((R.w-(IP_PER-1)*IP_GAP)/IP_PER),a=ctx.globalAlpha;
+  ctx.globalAlpha=a*0.55;txt('ITEMS',R.x,R.y,'#9fb4cf');ctx.globalAlpha=a;
+  var ct=shardsGot+' SHARD'+(shardsGot===1?'':'S');
+  txt(ct,R.x+R.w-txtW(ct),R.y,'#55708f');
+  for(i=0;i<slots;i++){
+    r={x:R.x+(i%IP_PER)*(bw+IP_GAP),y:R.y+LO_HEAD+Math.floor(i/IP_PER)*(IP_BOX+IP_GAP),w:bw,h:IP_BOX};
+    it=own[i];
+    if(!it){loFrame(r,'#1a2336','rgba(7,9,16,0.85)');continue;}
+    if(i===slots-1&&own.length>slots){
+      loFrame(r,'#3f6490','rgba(10,15,28,0.92)');
+      txt('+'+(own.length-slots+1),r.x+r.w/2,r.y+6,'#9fb4cf',true);continue;}
+    n=itemN[it.id];col=RARITY[it.r].col;
+    loFrame(r,col,'rgba(10,15,28,0.92)');
+    drawItemIcon(it,r.x+Math.round((r.w-ITEM_PX)/2),r.y+Math.round((r.h-ITEM_PX)/2),1);
+    if(n>1){cs=String(n);ctx.fillStyle='rgba(7,10,18,0.9)';
+      ctx.fillRect(r.x+r.w-3-txtW(cs),r.y+r.h-9,txtW(cs)+2,8);
+      txt(cs,r.x+r.w-2-txtW(cs),r.y+r.h-8,'#ffffff');}
+  }
+}
+
 /* the part's own line: where the stat is now and where this takes it */
 function salvDetail(u){
   var v=salvValue(u);
@@ -4030,7 +4427,7 @@ function drawUpPops(){
     if(y<HUD_H+4)break;
     ctx.globalAlpha=Math.max(0,Math.min(1,u.life/0.45));
     txt(u.s,x,y,u.col);
-    if(u.p)txt(u.p,x+txtW(u.s),y,u.r===-1?SALV_STEEL.txt:(RARITY[u.r]?RARITY[u.r].col:u.col));
+    if(u.p)txt(u.p,x+txtW(u.s),y,u.pc?u.pc:(u.r===-1?SALV_STEEL.txt:(RARITY[u.r]?RARITY[u.r].col:u.col)));
   }
   ctx.globalAlpha=1;
 }
@@ -4357,7 +4754,7 @@ function lbLoad(era){
    the board holding less than the device remembered and push the demo's
    numbers up as a correction. A wave-20 run came back as wave 100. */
 function lbSubmit(kills,time){
-  if(testRun||probed)return;
+  if(testRun||probed||devMode)return;      /* the board is for runs anyone could fly */
   lbRememberLocal(kills,time);
   if(!canFetch())return;
   /* Show it straight away, but show the BEST run this device knows about,
@@ -4533,7 +4930,7 @@ function lbRowRect(i){return {x:LB_X+3,y:lbTop()+i*LB_RH,w:LB_W-6,h:LB_RH};}
 /* The code modes carry a line under the field - a status message, or the
    'do not share it' warning - so the card grows to make room for it rather
    than letting that line land on top of the buttons. */
-function cardTall(){return promptMode==='code'||promptMode==='show';}
+function cardTall(){return promptMode==='code'||promptMode==='show'||promptMode==='dev';}
 /* Typing raises a keyboard over roughly the bottom half of the phone, so the
    card and its buttons move up out of the way. Nothing is typed on the
    read-only code card, so that one stays where a modal normally sits. */
@@ -4656,8 +5053,10 @@ function drawBoardBlock(){
    ship, and later what you have earned. */
 /* TUTORIAL is back, rebuilt for this game: the menu fits five rows at the
    full button size on a 360-tall canvas, so nothing else had to shrink. */
-var MENU_ITEMS=[['ENTER THE VOID','#c86bff'],['AI RUN','#7cf0c0'],
-                ['TUTORIAL','#4fa3ff'],['UNLOCKS','#5cff5c'],['SETTINGS','#ff6b6b']];
+/* AI RUN and TUTORIAL moved into SETTINGS > GAMEPLAY to make room, and THE
+   OPPOSITION - the index of everything you have met - took a place here. */
+var MENU_ITEMS=[['ENTER THE VOID','#c86bff'],['THE OPPOSITION','#ff8a2b'],
+                ['UNLOCKS','#5cff5c'],['SETTINGS','#ff6b6b']];
 /* The hull button is the one row whose frame and whose contents are coloured
    separately: the frame AND the label keep the purple that settings used to
    wear, and the hull you chose shows only in the ship sprite itself. Settings
@@ -4722,7 +5121,8 @@ function menuPick(i){
      is still in place and still tested; only the way in was taken off the
      menu. Putting it back is this line and one entry in MENU_ITEMS. */
   else if(lab==='TUTORIAL'){tutStart();}
-  else if(lab==='UNLOCKS'){state=UNLK;unlkTab=0;}
+  else if(lab==='THE OPPOSITION'){state=OPP;oppTab=0;oppSel=-1;}
+  else if(lab==='UNLOCKS'){state=UNLK;unlkTab=0;unlkSel=-1;}
   else{state=SETTINGS;setPage=0;setBack=MENU;}
 }
 
@@ -4738,6 +5138,7 @@ function placeNameInput(){
 }
 if(nameIn){
   nameIn.addEventListener('input',function(){
+    if(promptMode==='dev'){nameDraft=nameIn.value;if(codeMsg)codeMsg='';return;}
     if(promptMode==='code'){
       /* Keep the dashes the player can see in the field, store the raw code. */
       nameDraft=cleanCode(nameIn.value);
@@ -4787,15 +5188,18 @@ function doConfirm(){
 /* ================= name card ================= */
 /* Is what is typed good enough for the CONTINUE button to light up? */
 function promptReady(){
+  if(promptMode==='dev')return nameDraft.length>0;
   if(promptMode==='code')return codeOk(cleanCode(nameDraft));
   return cleanName(nameDraft).length>0;
 }
 function promptTitle(){
+  if(promptMode==='dev')return 'DEV MODE';
   if(promptMode==='code')return 'ENTER A RECOVERY CODE';
   if(promptMode==='show')return 'YOUR RECOVERY CODE';
   return nameEdit?'CHANGE YOUR NAME':'WHO ARE YOU';
 }
 function promptSub(){
+  if(promptMode==='dev')return 'ENTER THE PASSWORD';
   if(promptMode==='code')return 'TAKES BACK YOUR RUNS AND NAME';
   /* 185px, not 221. The card is 216 wide and this line was the only prompt
      string longer than it - it hung off BOTH edges of its own card, over the
@@ -4830,21 +5234,23 @@ function drawNameCard(){
   ctx.fillStyle='#24405f';
   ctx.fillRect(f.x,f.y,f.w,1);ctx.fillRect(f.x,f.y+f.h-1,f.w,1);
   ctx.fillRect(f.x,f.y,1,f.h);ctx.fillRect(f.x+f.w-1,f.y,1,f.h);
-  var shown=(promptMode==='code')?codeFmt(cleanCode(nameDraft)):nameDraft;
+  var shown=(promptMode==='code')?codeFmt(cleanCode(nameDraft)):
+            (promptMode==='dev'?new Array(Math.min(nameDraft.length,Math.floor((f.w-16)/FADV))+1).join('*'):nameDraft);
   if(shown)txt(shown,f.x+7,ty,'#ffffff');
-  else txt(promptMode==='code'?'TAP TO TYPE THE CODE':'TAP TO TYPE',f.x+7,ty,'#2e3f58');
+  else txt(promptMode==='code'?'TAP TO TYPE THE CODE':(promptMode==='dev'?'TAP TO TYPE THE PASSWORD':'TAP TO TYPE'),
+           f.x+7,ty,'#2e3f58');
   if(Math.floor(gameT*2)%2===0){                     /* caret */
     ctx.fillStyle='#8fe9ff';
     ctx.fillRect(f.x+7+txtW(shown)+(shown?1:0),ty-1,1,FH+2);
   }
-  if(promptMode==='code'&&codeMsg)
+  if((promptMode==='code'||promptMode==='dev')&&codeMsg)
     txt(codeMsg,W/2,f.y+f.h+6,codeBusy?'#3f6490':'#ffe066',true);
   var ok=nameOkRect(),later=nameLaterRect(),can=promptReady();
   panel(later,'#3f6490');
-  txt((promptMode==='code'||nameEdit)?'CANCEL':'LATER',later.x+Math.round(later.w/2),
+  txt((promptMode==='code'||promptMode==='dev'||nameEdit)?'CANCEL':'LATER',later.x+Math.round(later.w/2),
       later.y+Math.round((later.h-FH)/2),'#9fd8ff',true);
   panel(ok,can?'#4fc01f':'#2b3340');
-  txt(promptMode==='code'?'RECOVER':'CONTINUE',ok.x+Math.round(ok.w/2),
+  txt(promptMode==='code'?'RECOVER':(promptMode==='dev'?'UNLOCK':'CONTINUE'),ok.x+Math.round(ok.w/2),
       ok.y+Math.round((ok.h-FH)/2),can?'#b9ffa8':'#4a5260',true);
 }
 function openNamePrompt(edit){
@@ -4868,6 +5274,14 @@ function openCodeShow(){
   if(nameIn){nameIn.blur();nameIn.style.display='none';}
 }
 function closeNamePrompt(save){
+  if(save&&promptMode==='dev'){
+    if(!devCheck(nameDraft)){
+      /* stays open, cleared, for another go */
+      codeMsg='WRONG PASSWORD';nameDraft='';if(nameIn)nameIn.value='';sfx.back();
+      return;
+    }
+    setDev(true);sfx.open();
+  }
   if(save&&promptMode==='code'){
     /* Stays open: the answer comes back from the board a moment later and is
        drawn on this card, so closing here would hide it. */
@@ -4879,9 +5293,12 @@ function closeNamePrompt(save){
     var n=cleanName(nameDraft);
     if(n){playerName=n;try{localStorage.setItem('vr_name',n);}catch(e){}}
   }
+  var wasDev=(promptMode==='dev');
   askName=false;promptMode='name';codeMsg='';codeBusy=false;
   if(nameIn){nameIn.blur();nameIn.style.display='none';
-    nameIn.setAttribute('maxlength','14');}
+    nameIn.setAttribute('maxlength','14');
+    nameIn.setAttribute('type','text');nameIn.setAttribute('autocapitalize','characters');
+    if(wasDev){nameIn.value='';nameDraft='';}}       /* never leave a password lying in the field */
   fit();                       /* keyboard gone: measure the real viewport again */
 }
 
@@ -5034,8 +5451,18 @@ window.addEventListener('keydown',function(e){
   if(state===INFO){ac();sfx.back();state=infoBack;return;}
   if(state===UNLK){
     ac();
+    if(k==='escape'||k==='backspace'){
+      if(unlkSel>=0){sfx.back();unlkSel=-1;return;}
+      sfx.back();state=MENU;return;}
+    if(k==='arrowright'||k==='tab'){sfx.pick();unlkTab=(unlkTab+1)%3;unlkSel=-1;}
+    if(k==='arrowleft'){sfx.pick();unlkTab=(unlkTab+2)%3;unlkSel=-1;}
+    return;
+  }
+  if(state===OPP){
+    ac();
+    if(oppSel>=0){sfx.back();oppSel=-1;return;}      /* any key closes the card */
     if(k==='escape'||k==='backspace'){sfx.back();state=MENU;return;}
-    if(k==='arrowleft'||k==='arrowright'||k==='tab'){sfx.pick();unlkTab=1-unlkTab;}
+    if(k==='arrowleft'||k==='arrowright'||k==='tab'){sfx.pick();oppTab=1-oppTab;}
     return;
   }
   if(state===TUT){
@@ -5081,6 +5508,7 @@ window.addEventListener('keydown',function(e){
   if((k==='p'||k==='escape')&&state===PLAY){openSettings();return;}   /* openSettings sounds it */
   if(state===LEVELUP&&k>='1'&&k<='9'&&+k<=UPGRADES.length){applyChoice(+k-1);return;}
   if(state===SALV){if(k>='1'&&k<='3')applySalvage(+k-1);return;}
+  if(state===SHARD){if(shardT>=SHARD_READY)closeShard();return;}
   /* R deals again, X skips. Not S: that is a movement key, often already
      held as the cards come up, and one tap would throw a level away. */
   if(state===LEVELUP&&!e.repeat&&k==='r'){refreshCards();return;}
@@ -5095,14 +5523,25 @@ window.addEventListener('keyup',function(e){
 /* Letting go of Tab by leaving the window never sends a keyup, so the chart
    would be stuck up when you came back. */
 window.addEventListener('blur',function(){chartHold=false;});
+/* The finger this event is about. e.touches is every finger on the glass,
+   oldest first, so reading touches[0] meant reading whichever finger landed
+   FIRST: with a thumb still resting on the steering pad when a salvage or a
+   level-up opened, every tap on a card was read at the thumb, and nothing
+   happened until the thumb came off. changedTouches is the finger that just
+   landed, moved or lifted. */
+function evPt(e){
+  if(e.changedTouches&&e.changedTouches[0])return e.changedTouches[0];
+  if(e.touches&&e.touches[0])return e.touches[0];
+  return e;
+}
 function pxFromEvent(e){
   var r=cv.getBoundingClientRect();
-  var cx=(e.touches&&e.touches[0])?e.touches[0].clientX:e.clientX;
+  var cx=evPt(e).clientX;
   return (cx-r.left)/r.width*W;
 }
 function pyFromEvent(e){
   var r=cv.getBoundingClientRect();
-  var cy=(e.touches&&e.touches[0])?e.touches[0].clientY:e.clientY;
+  var cy=evPt(e).clientY;
   return (cy-r.top)/r.height*H;
 }
 function cardCount(){return choices?choices.length:CARDS;}
@@ -5302,6 +5741,11 @@ function down(e){
     if(e.type==='touchstart')fsTouch=true;else toggleFS();
     return;
   }
+  /* Dev Mode: on takes the password, off takes a tap */
+  if(state===MENU&&!askName&&inRect(devRect(),mx,my)){
+    if(devMode){setDev(false);sfx.back();}else{sfx.open();openDevPrompt();}
+    return;
+  }
   if(paneTap(mx,my))return;
   if(askName){
     if(promptMode==='show'){
@@ -5375,6 +5819,7 @@ function down(e){
     for(i=0;i<rw.length;i++)if(inRect(pageRect(i),mx,my)){activateRow(i);return;}
     return;
   }
+  if(state===SHARD){if(shardT>=SHARD_READY)closeShard();return;}
   if(state===SALV){
     for(i=0;salvChoices&&i<salvChoices.length;i++)
       if(inRect(cardRect(i),mx,my)){applySalvage(i);return;}
@@ -5391,8 +5836,21 @@ function down(e){
   }
   if(state===INFO){sfx.pick();state=infoBack;return;}
   if(state===UNLK){
-    for(i=0;i<2;i++)if(inRect(unlkTabRect(i),mx,my)){if(unlkTab!==i)sfx.pick();unlkTab=i;return;}
-    if(inRect(unlkBackRect(),mx,my)){sfx.back();state=MENU;}
+    for(i=0;i<3;i++)if(inRect(unlkTab3Rect(i),mx,my)){if(unlkTab!==i){sfx.pick();unlkSel=-1;}unlkTab=i;return;}
+    if(inRect(unlkBackRect(),mx,my)){sfx.back();unlkSel=-1;state=MENU;return;}
+    var uT=unlkTiles();
+    for(i=0;i<uT.length;i++)if(inRect(uT[i].r,mx,my)){
+      if(unlkSel===i){unlkSel=-1;sfx.back();}else{unlkSel=i;sfx.open();}
+      return;}
+    unlkSel=-1;
+    return;
+  }
+  if(state===OPP){
+    if(oppSel>=0){sfx.back();oppSel=-1;return;}      /* the card: a tap anywhere closes it */
+    for(i=0;i<2;i++)if(inRect(unlkTabRect(i),mx,my)){if(oppTab!==i)sfx.pick();oppTab=i;return;}
+    if(inRect(unlkBackRect(),mx,my)){sfx.back();state=MENU;return;}
+    var oL=oppList(oppTab);
+    for(i=0;i<oL.length;i++)if(inRect(oppCell(i),mx,my)){sfx.open();oppSel=i;return;}
     return;
   }
   if(state===TUT){
@@ -5514,6 +5972,7 @@ window.addEventListener('blur',up);
 function killAlien(a,i){
   var cy=a.y+a.t.h/2;
   killReward(a.t.xp,a.x,cy);kills++;
+  gainFrags(a.t);
   /* killing a splitter does not clear the space, it fills it */
   var nsp=a.splits||a.t.splits||0;          /* type's own, or the affix */
   if(nsp){
@@ -5580,7 +6039,7 @@ function safestX(){
 var newBest=false;
 function endRun(reason){
   overReason=reason||'RUN OVER';
-  newBest=!testRun&&!probed&&kills>best;
+  newBest=!testRun&&!probed&&!devMode&&kills>best;
   if(newBest)best=kills;
   state=OVER;running=false;MUS.stop();
   lbSubmit(kills,runSecs());
@@ -6586,6 +7045,12 @@ function drawBullets(){
       ctx.fillStyle=c[1];ctx.fillRect(Math.round(bu.x)-1,Math.round(bu.y)-1,2,2);
       continue;
     }
+    if(bu.w==='esc'){
+      /* the escorts' mini rounds: a grey pip and a pixel behind */
+      ctx.fillStyle='#8a93a0';ctx.fillRect(Math.round(bu.x-bdx*2),Math.round(bu.y-bdy*2),1,1);
+      ctx.fillStyle='#e6ebf2';ctx.fillRect(Math.round(bu.x),Math.round(bu.y),1,1);
+      continue;
+    }
     if(bu.w==='sn'){
       /* a long streak, bright at the head */
       c=BULLET_COL.sn;
@@ -6638,6 +7103,11 @@ function update(dt){
   if(state===LEVELUP)luT+=dt;
   if(salvLock>0)salvLock-=dt;
   if(state===SALV){salvT+=dt;if(salvAnim<LU_ANIM)salvAnim+=dt;}
+  if(state===SHARD){shardT+=dt;if(autoPlay&&shardT>=SHARD_READY)closeShard();}
+  if(fragBump>0)fragBump=Math.max(0,fragBump-dt);
+  /* a shard filled last frame opens now, between frames, so it never
+     interrupts the middle of an update */
+  if(state===PLAY&&shardQ>0&&launchT<=0&&respawnT<=0){openShard();return;}
   if(state!==PLAY)return;
   /* Still flying in from the menu. Nothing spawns, moves or shoots until the
      ship is where it fights from - the same hold respawnT uses after a death,
@@ -6689,15 +7159,29 @@ function update(dt){
   var sdv=autoPlay?null:stickDir();
   if(sdv&&moveT<=0){dir=sdv.x;iy=sdv.y;}
   if(moveT>0)iy=0;
+  var top=shipTop();
   if(dir||iy){
-    var mn=Math.hypot(dir,iy);       /* diagonals must not be faster */
-    vel.x+=(dir/mn)*ACC*dt;vel.y+=(iy/mn)*ACC*dt;
+    /* Steering, made agile. The speed is split into the part along where
+       you are pointing and the part across it. Along it, thrust builds speed
+       as before - but scaled with top speed, so it is a sixth of a second to
+       full speed with or without thruster cards (fixed at 600 it took half a
+       second at 300 m/s). Pointing back against your own motion, it brakes
+       hard instead of slowly cancelling: A to D at full speed used to take a
+       third of a second at base and nearly a second with thrusters maxed.
+       Across it, the drift bleeds off fast, so a turn bites instead of
+       sliding wide - which is most of what the touch pad needed, where every
+       turn is a small change of angle. Let go and it still coasts. */
+    var mn=Math.hypot(dir,iy),ux=dir/mn,uy=iy/mn,   /* diagonals must not be faster */
+        al=vel.x*ux+vel.y*uy,sx=vel.x-al*ux,sy=vel.y-al*uy,
+        cf=Math.max(0,1-TURN_DAMP*dt);
+    if(al<0)al=Math.min(0,al+BRAKE_K*top*dt);
+    else al+=ACC*(top/MAXV)*dt;
+    vel.x=al*ux+sx*cf;vel.y=al*uy+sy*cf;
   }else{
     var fr=Math.max(0,1-DRAG*dt);
     vel.x*=fr;vel.y*=fr;
   }
   var spd0=Math.hypot(vel.x,vel.y);
-  var top=shipTop();
   if(spd0>top){vel.x=vel.x/spd0*top;vel.y=vel.y/spd0*top;}
   /* The hull turns to its course, at a capped rate. Turning to the velocity
      rather than the keys means a change of direction arcs round through the
@@ -6762,6 +7246,7 @@ function update(dt){
 
   /* ---- the guns: every weapon fitted, then every projectile in flight ---- */
   if(respawnT<=0)fireWeapons(dt);else{fireT=0;}
+  updateEscorts(dt);updateAttract(dt);
   updateBullets(dt);
   updateMissiles(dt);
   updateBlasts(dt);
@@ -6773,6 +7258,10 @@ function update(dt){
   if(insDepth(wi+1)===0)enforceBruteSpacing();
   for(var j=aliens.length-1;j>=0;j--){
     var al=aliens[j];
+    /* first time on your screen, in a run you are flying yourself */
+    if(state===PLAY&&!autoPlay&&!testRun&&!devMode&&!OPP_SEEN[oppKey(al.t)]&&
+       Math.abs(al.x-cam.x)<W/2+al.t.w/2&&Math.abs(al.y+al.t.h/2-cam.y)<H/2+al.t.h/2)
+      oppSight(al.t);
     /* a diver starts slow and comes down like a thrown knife */
     if(al.t.accel&&al.spd<al.base*al.t.accel)
       al.spd=Math.min(al.base*al.t.accel,al.spd+al.base*al.t.accel*0.42*dt);
@@ -6901,7 +7390,20 @@ function update(dt){
     if(ad>FAR_HARD||(al.farT||0)>=(al.t.boss?FAR_T_BOSS:FAR_T)){relocate(al);al.farT=0;continue;}
     if(respawnT<=0&&invT<=0){
       if(ad<(al.t.w/2)+HITW){
-        if(al.t.boss){runOver(al.t.dth,true);return;}
+        /* A boss used to end the run on contact, field or no field. Now
+           it is a hit like any other, only a huge one: BOSS_HIT is more than
+           a fresh hull holds, so with no field it still kills unless you
+           have built up HULL INTEGRITY. A charged field takes the whole of
+           it - the field is a wall, nothing goes through to the hull - and
+           you live. Thrown back off the hull like anything else, and the
+           frame's spikes meet it on the way in. */
+        if(al.t.boss){
+          burst(al.x,al.y+al.t.h/2,14,al.t.col,1.6);
+          knockBack(al,ad);
+          takeHit(al.t.dth,true,bossDmg());
+          if(state===PLAY&&upFrame>0&&al.solid&&thornHit(al))killAlien(al,j);
+          return;
+        }
         /* It no longer breaks on you. That was the lane game, where a ram
            was a kamikaze and the lane was cleared of it; here it hits you,
            is thrown back off the hull, and comes again. With the frame on,
@@ -6951,9 +7453,13 @@ function update(dt){
   for(var gi=gems.length-1;gi>=0;gi--){
     var gm=gems[gi];gm.t+=dt;
     var gdx=ship.x-gm.x,gdy=ship.y-gm.y,gd=Math.hypot(gdx,gdy)||1;
-    if(gd>cullR()){gems.splice(gi,1);continue;}   /* left too far behind */
+    if(gd>cullR()&&!gm.vac){gems.splice(gi,1);continue;}   /* left too far behind */
     var mag=pickR();
-    if(gd<mag){                                   /* close enough to pull in */
+    if(gm.vac){                                   /* the ATTRACTION DEVICE has it */
+      gm.vt=(gm.vt||0)+dt;
+      var vs=Math.min(gd/dt,260+gm.vt*900);
+      gm.x+=(gdx/gd)*vs*dt;gm.y+=(gdy/gd)*vs*dt;
+    }else if(gd<mag){                             /* close enough to pull in */
       var pull=GEM_PULL*(1-gd/mag)+60;
       gm.x+=(gdx/gd)*pull*dt;gm.y+=(gdy/gd)*pull*dt;
     }
@@ -6988,7 +7494,7 @@ function update(dt){
     if(wi+1===MAXWAVE){
       /* The hundredth step still opens insanity, it is just reached by
          lasting rather than by clearing. */
-      newBest=!testRun&&!probed&&kills>best;
+      newBest=!testRun&&!probed&&!devMode&&kills>best;
       if(newBest)best=kills;
       MUS.stop();sfx.win();state=WIN;running=false;
       lbSubmit(kills,runSecs());
@@ -7547,7 +8053,7 @@ function drawShip(){
   if(lvlInvT<=0&&invT>0&&Math.floor(invT*12)%2===0)return;
   /* the sprite's left edge, worked out exactly as spr() does, so the flame
      shares the hull's pixel grid instead of floating near it */
-  var turned=(state===PLAY||state===LEVELUP||state===SETTINGS||state===TUT||state===SALV);
+  var turned=(state===PLAY||state===LEVELUP||state===SETTINGS||state===TUT||state===SALV||state===SHARD);
   if(turned)hullFresh();
   if(turned&&HULL){
     var px=shipPX(),py=shipPY();
@@ -7787,6 +8293,7 @@ function mmLayout(){
 mmLayout();
 function mmShown(){
   if(state===PLAY)return !chartOn();
+  if(state===SHARD)return true;          /* the counter is where the reveal starts */
   if(state===TUT)return !tutPanes();
   return false;
 }
@@ -7859,7 +8366,7 @@ function drawChartIcon(col,atx,aty){
     ctx.fillRect(atx+3+i*8,aty+5+up,7,19-up*2);}
   ctx.fillStyle='#4fa3ff';ctx.fillRect(atx+13,aty+13,3,3);
 }
-function drawChartBtn(){drawMinimap();}
+function drawChartBtn(){drawMinimap();drawFragHud();}
 /* ================= full screen =================
    A button in the top bar beside the chart and the gear, another in the top
    right of the home screen, and F on the keyboard. The browser decides
@@ -8273,6 +8780,10 @@ function statList(){
   return [['HULL INTEGRITY', upHull.toFixed(2)+'x   '+hpMax()+' HP', C_HULL, upHull>1],
           ['FORCE FIELD',    upField>0?upField.toFixed(2)+'x   '+shMax()+' FP':'NONE',
                                                             SH_COL,  upField>0],
+          /* a frame can come from salvage or an item without a mod slot, so
+             this is the one place that always says whether you have one */
+          ['DEFENSIVE FRAME',upFrame>0?upFrame.toFixed(2)+'x   '+Math.round(thornDmg())+' DMG':'NONE',
+                                                            C_FRAME, upFrame>0],
           ['FIRE RATE',      pctTxt(upFire),                C_FIRE,  upFire>1],
           ['DAMAGE',         upDmg.toFixed(2)+'x',          C_DMG,   upDmg>1],
           ['CRITICAL CHANCE',upCrit+'%',                    C_CRIT,  upCrit>0],
@@ -8308,7 +8819,7 @@ function statList(){
    either column carries. Each column sits against its OWN edge of the
    screen - the build hard left, the run's record hard right - with the
    cards in the middle and the space between them left open. */
-var READ_W=100, READ_TOP=52, READ_SLOTS=11, READ_TALL=21;
+var READ_W=100, READ_TOP=52, READ_SLOTS=12, READ_TALL=21;
 function readSlotY(i){
   var last=H-20-READ_TALL;
   return Math.round(READ_TOP+i*(last-READ_TOP)/(READ_SLOTS-1));
@@ -8476,6 +8987,7 @@ function loFrame(r,col,fill){
   ctx.fillRect(r.x,r.y,1,r.h);ctx.fillRect(r.x+r.w-1,r.y,1,r.h);
 }
 function drawLoadout(){
+  drawItemsPane();
   var L=loadoutRect(),i,r,id,c,a=ctx.globalAlpha,cx;
   for(var pane=0;pane<2;pane++){
     var list=pane?loadM:loadW,cap=pane?MSLOTS:WSLOTS,
@@ -8496,9 +9008,9 @@ function drawLoadout(){
         txt(WEAPONS[id].short==='MISSILES'?'MISSILE':WEAPONS[id].short,cx,r.y+34,c,true);
       }else{
         c=upColour(id);loFrame(r,c,'rgba(10,15,28,0.92)');
-        ctx.fillStyle=c;ctx.fillRect(r.x+4,r.y+4,r.w-8,2);
-        ctx.globalAlpha=a*0.7;txt(MOD_SHORT[id]||id,cx,r.y+14,c,true);
-        ctx.globalAlpha=a;txt(modValue(id),cx,r.y+28,c,true);
+        ctx.globalAlpha=a*0.7;txt(MOD_SHORT[id]||id,cx,r.y+4,c,true);ctx.globalAlpha=a;
+        drawModIcon(id,cx-9,r.y+14,2,c);
+        txt(modValue(id),cx,r.y+34,c,true);
       }
     }
   }
@@ -8769,6 +9281,8 @@ var IC_HELP =['..#####..','.##...##.','##.....##','......##.','....###..',
               '....##...','.........','....##...','....##...'];
 var IC_EYE  =['..#####..','.#.....#.','#..###..#','#.#...#.#','#..###..#','.#.....#.','..#####..'];
 var IC_HIT  =['....#....','..#.#.#..','...###...','.#######.','...###...','..#.#.#..','....#....'];
+var IC_ALIEN=['..#...#..','...#.#...','..#####..','.##.#.##.','#########',
+              '#.#####.#','#.#...#.#','...#.#...'];
 var IC_FS   =['###...###','#.......#','#.......#','.........','.........',
               '.........','#.......#','#.......#','###...###'];
 var IC_KEY  =['..###....','.#...#...','.#...#...','..###....','...#.....',
@@ -8793,15 +9307,123 @@ function unlkCell(i,cols,top,h,gapY){
   var cw=Math.floor((W-40-12*(cols-1))/cols);
   return {x:20+(i%cols)*(cw+12),y:top+Math.floor(i/cols)*(h+gapY),w:cw,h:h};
 }
+var unlkSel=-1;
+var UNLK_TABS=['WEAPONS','MODIFICATIONS','ITEMS'];
+function unlkTab3Rect(i){var tw=Math.min(W-40,476),w=Math.floor((tw-16)/3);
+  return {x:Math.round(W/2-(3*w+16)/2)+i*(w+8),y:40,w:w,h:20};}
+function unlkMods(){return UPGRADES.filter(function(u){return !u.off&&u.kind!=='once';});}
+/* The tiles on the page you are on, each with where it is and what it is,
+   so drawing, pointing and tapping all agree on one layout. */
+function unlkTiles(){
+  var out=[],i,r,top=80,bot=H-38;
+  if(unlkTab===1){
+    var mods=unlkMods(),cols=5,rows=Math.ceil(mods.length/cols),gap=8,
+        h=Math.min(74,Math.floor((bot-top-(rows-1)*gap)/rows)),last=mods.length-(rows-1)*cols,
+        y0=top+Math.floor((bot-top-(rows*h+(rows-1)*gap))/2);
+    for(i=0;i<mods.length;i++){
+      r=unlkCell(i,cols,y0,h,gap);
+      if(Math.floor(i/cols)===rows-1&&last<cols){
+        var tw=last*r.w+(last-1)*12;r.x=Math.round((W-tw)/2)+(i%cols)*(r.w+12);}
+      out.push({r:r,mod:mods[i],lab:mods[i].id});
+    }
+  }else if(unlkTab===2){
+    /* a row per rarity, rarest last, its name on the left */
+    /* the biggest tiles that fit; a rarity too long for one row is split
+       into even rows rather than a full one and a straggler */
+    var S,G=8,LBL=84,gy,per,rr,q,lines,maxN=0,its,k,each,sz=[[46,10],[40,8],[34,6]];
+    for(k=0;k<sz.length;k++){
+      S=sz[k][0];gy=sz[k][1];per=Math.max(1,Math.floor((W-40-LBL+G)/(S+G)));lines=[];
+      for(rr=0;rr<4;rr++){
+        its=ITEMS.filter(function(it){return it.r===rr;});
+        each=Math.ceil(its.length/Math.max(1,Math.ceil(its.length/per)));
+        for(q=0;q<its.length;q+=each)lines.push({rr:rr,its:its.slice(q,q+each),first:q===0});
+      }
+      if(lines.length*S+(lines.length-1)*gy<=bot-top)break;
+    }
+    lines.forEach(function(L){maxN=Math.max(maxN,L.its.length);});
+    var bw=LBL+maxN*(S+G)-G,x0=Math.round((W-bw)/2),
+        y=top+Math.max(0,Math.floor((bot-top-(lines.length*S+(lines.length-1)*gy))/2));
+    lines.forEach(function(L){
+      L.its.forEach(function(it,j){
+        out.push({r:{x:x0+LBL+j*(S+G),y:y,w:S,h:S},item:it,lab:it.id,
+                  rowLab:(L.first&&j===0)?RARITY[L.rr].k:null,rowX:x0,rr:L.rr});});
+      y+=S+gy;});
+  }
+  return out;
+}
+/* pointed at with a mouse, or pinned by a tap (or a click) */
+function unlkHoverIdx(T){
+  var i;
+  if(hasMouse())for(i=0;i<T.length;i++)if(inRect(T[i].r,hovX,hovY))return i;
+  return (unlkSel>=0&&unlkSel<T.length)?unlkSel:-1;
+}
+/* Wherever it covers none of the other tiles: to the right, under, over,
+   then to the left. On a full grid nowhere is clear, and it goes under the
+   tile, or over it near the bottom. */
+var unlkTilesNow=[];
+function unlkTipPlace(t,w,h){
+  var cx=Math.max(6,Math.min(W-6-w,Math.round(t.x+t.w/2-w/2))),
+      cy=Math.max(6,Math.min(H-6-h,t.y)),
+      cb=Math.max(6,Math.min(H-6-h,t.y+t.h-h)),
+      C=[{x:t.x+t.w+8,y:cy},{x:t.x+t.w+8,y:cb},{x:cx,y:t.y+t.h+6},
+         {x:t.x+t.w+8,y:t.y+t.h+6},{x:t.x-8-w,y:t.y+t.h+6},{x:cx,y:t.y-6-h},
+         {x:t.x-8-w,y:cy},{x:t.x-8-w,y:cb}],
+      /* the other tiles and the rarity names beside them, the title and
+         tabs, and BACK */
+      O=unlkTilesNow.map(function(q){return q.r;}).concat(
+        unlkTilesNow.filter(function(q){return q.rowLab;}).map(function(q){
+          return {x:q.rowX,y:q.r.y+Math.round(q.r.h/2)-6,w:txtW(q.rowLab)+4,h:13};}),
+        [{x:0,y:0,w:W,h:78},unlkBackRect()]),
+      i,j,r,clear;
+  function fits(r){return r.x>=6&&r.y>=6&&r.x+w<=W-6&&r.y+h<=H-6;}
+  for(i=0;i<C.length;i++){
+    r={x:C[i].x,y:C[i].y,w:w,h:h};if(!fits(r))continue;clear=true;
+    for(j=0;j<O.length&&clear;j++){var o=O[j];
+      if(o===t)continue;
+      if(r.x<o.x+o.w&&r.x+w>o.x&&r.y<o.y+o.h&&r.y+h>o.y)clear=false;}
+    if(clear)return r;
+  }
+  r={x:cx,y:t.y+t.h+6,w:w,h:h};if(fits(r))return r;
+  return {x:cx,y:Math.max(6,t.y-6-h),w:w,h:h};
+}
+function drawModTip(u,tile){
+  var c=upColour(u.id),w=200,k,v,
+      ls=wrapPlain(MOD_LINE[u.id]||'',w-18),
+      ins=u.id==='field'?'THE FIRST CARD INSTALLS IT WITH 5 FP.':
+          (u.id==='frame'?'THE FIRST CARD INSTALLS IT AT '+FRAME_BASE+' DAMAGE.':''),
+      il=ins?wrapPlain(ins,w-18):[],
+      h=7+13+ls.length*10+(il.length?5+il.length*10:0)+6+11+40+6+10+5,
+      R=unlkTipPlace(tile,w,h),y=R.y+7;
+  panel(R,c,'#070910');ctx.fillStyle=c;ctx.fillRect(R.x,R.y,3,R.h);
+  txt(u.name+' MOD',R.x+10,y,c);y+=13;
+  for(k=0;k<ls.length;k++){txt(ls[k],R.x+10,y,'#e6eefb');y+=10;}
+  if(il.length){y+=5;for(k=0;k<il.length;k++){txt(il[k],R.x+10,y,'#ffffff');y+=10;}}
+  y+=6;txt(il.length?'AFTER THAT, EACH CARD ADDS':'EACH CARD ADDS',R.x+10,y,'#55708f');y+=11;
+  for(k=0;k<4;k++){
+    v='+'+u.vals[k]+upUnit(u.id);
+    txt(RARITY[k].k,R.x+10,y,RARITY[k].col);txt(v,R.x+R.w-9-txtW(v),y,RARITY[k].col);y+=10;}
+  y+=6;txt('UNLOCKED',R.x+10,y,'#5ce07a');
+}
+function drawItemTip(it,tile){
+  var c=RARITY[it.r].col,w=204,k,a=wrapPlain(it.txt,w-18),b=wrapPlain(it.more,w-18),
+      h=7+12+14+a.length*10+5+b.length*10+6+10+5,R=unlkTipPlace(tile,w,h),y=R.y+7;
+  panel(R,c,'#070910');ctx.fillStyle=c;ctx.fillRect(R.x,R.y,3,R.h);
+  txt(it.name,R.x+10,y,c);y+=12;
+  txt(RARITY[it.r].k+' ITEM',R.x+10,y,'#55708f');y+=14;
+  for(k=0;k<a.length;k++){txt(a[k],R.x+10,y,'#e6eefb');y+=10;}
+  y+=5;for(k=0;k<b.length;k++){txt(b[k],R.x+10,y,'#9fb4cf');y+=10;}
+  y+=6;txt('UNLOCKED - FROM ITEM SHARDS',R.x+10,y,'#5ce07a');
+}
 function drawUnlocks(){
   ctx.fillStyle='rgba(5,4,12,0.92)';ctx.fillRect(0,0,W,H);
   txtBig('UNLOCKS',W/2,14,'#5cff5c',2);
-  var i,r,id,c,k,x;
-  for(i=0;i<2;i++){
-    r=unlkTabRect(i);var on=(unlkTab===i);
+  var i,r,id,c,k,x,T,hi,t,on;
+  for(i=0;i<3;i++){
+    r=unlkTab3Rect(i);on=(unlkTab===i);
     panel(r,on?'#ffe066':'#3f6490',on?'#16233c':'rgba(10,15,28,0.6)');
-    txt(i?'MODIFICATIONS':'WEAPONS',r.x+r.w/2,r.y+7,on?'#ffe066':'#7fb4e8',true);
+    txt(UNLK_TABS[i],r.x+r.w/2,r.y+7,on?'#ffe066':'#7fb4e8',true);
   }
+  var how=hasMouse()?'POINT AT ONE FOR WHAT IT DOES.':'TAP ONE FOR WHAT IT DOES.';
   if(unlkTab===0){
     txt('START WITH THE MACHINE GUN. FIT UP TO '+WSLOTS+' AT ONCE FROM THE CARDS.',
         W/2,68,'#55708f',true);
@@ -8837,37 +9459,272 @@ function drawUnlocks(){
       }
     }
   }else{
-    txt('YOUR FIRST '+MSLOTS+' ARE YOURS FOR THE RUN. THE FIRST CARD OF EACH INSTALLS IT, AT COMMON.',
-        W/2,68,'#55708f',true);
-    var mods=UPGRADES.filter(function(u){return !u.off&&u.kind!=='once';});
-    /* Thirteen now, so seven rows, sized to whatever height there is between
-       the line above and the BACK button. An odd one out at the end sits in
-       the middle of its row rather than under the left column. */
-    var mRows=Math.ceil(mods.length/2),mTop=78,mGap=3,
-        mH=Math.floor((H-34-mTop+mGap)/mRows)-mGap;
-    for(i=0;i<mods.length;i++){
-      var u=mods[i];c=upColour(u.id);r=unlkCell(i,2,mTop,mH,mGap);
-      if(i===mods.length-1&&i%2===0)r.x=Math.round((W-r.w)/2);
-      panel(r,c,'rgba(10,15,28,0.85)');
-      ctx.fillStyle=c;ctx.fillRect(r.x,r.y,4,r.h);
-      var mp=Math.max(9,Math.min(11,Math.floor((mH-9)/3)));   /* line pitch */
-      var my0=Math.max(3,Math.floor((mH-(2*mp+7))/2));
-      txt(u.name+' MOD',r.x+12,r.y+my0,'#ffffff');
-      txt('UNLOCKED',r.x+r.w-8-txtW('UNLOCKED'),r.y+my0,'#5ce07a');
-      txt(MOD_LINE[u.id]||'',r.x+12,r.y+my0+mp,c);
-      /* the ladder: what each rarity's card adds, in that rarity's colour */
-      x=r.x+12;
-      var ins=u.id==='field'?'INSTALL 5 FP':(u.id==='frame'?'INSTALL '+FRAME_BASE+' DMG':'');
-      if(ins){txt(ins,x,r.y+my0+2*mp,'#ffffff');x+=txtW(ins)+10;}
-      for(k=0;k<4;k++){
-        var lab='+'+u.vals[k]+upUnit(u.id);
-        txt(lab,x,r.y+my0+2*mp,RARITY[k].col);x+=txtW(lab)+10;
+    T=unlkTiles();hi=unlkHoverIdx(T);
+    txt(unlkTab===1?'YOUR FIRST '+MSLOTS+' ARE YOURS FOR THE RUN. '+how:
+                    'ITEMS COME FROM SHARDS - KILLS GIVE FRAGMENTS. '+how,W/2,68,'#55708f',true);
+    for(i=0;i<T.length;i++){
+      t=T[i];r=t.r;on=(i===hi);
+      if(t.mod){
+        c=upColour(t.mod.id);
+        panel(r,on?'#ffffff':c,on?'#121a2c':'rgba(10,15,28,0.85)');
+        ctx.fillStyle=c;ctx.fillRect(r.x,r.y,3,r.h);
+        drawModIcon(t.mod.id,r.x+Math.round((r.w-27)/2),r.y+Math.round((r.h-27-14)/2),3,c);
+        txt(t.mod.name,r.x+r.w/2,r.y+r.h-17,c,true);
+      }else{
+        c=RARITY[t.item.r].col;
+        if(t.rowLab)txt(t.rowLab,t.rowX,r.y+Math.round(r.h/2)-3,c);
+        panel(r,on?'#ffffff':c,on?'#121a2c':'rgba(10,15,28,0.85)');
+        var ik=r.w>=3*ITEM_PX+4?3:2,ins=r.w>=3*ITEM_PX+10?4:2;
+        ctx.fillStyle='#070a12';ctx.fillRect(r.x+ins,r.y+ins,r.w-2*ins,r.h-2*ins);
+        drawItemIcon(t.item,r.x+Math.round((r.w-ik*ITEM_PX)/2),r.y+Math.round((r.h-ik*ITEM_PX)/2),ik);
       }
     }
   }
   r=unlkBackRect();panel(r,'#3f6490');
   drawIcon(IC_BACK,r.x+12,r.y+Math.round((r.h-9)/2),'#3f6490');
   txt('BACK',W/2+8,r.y+8,'#9fd8ff',true);
+  if(unlkTab>0&&hi>=0){unlkTilesNow=T;t=T[hi];if(t.mod)drawModTip(t.mod,t.r);else drawItemTip(t.item,t.r);}
+}
+
+/* ================= THE OPPOSITION =================
+   An index of everything out there. Each alien and boss is a shadow until it
+   has been on your screen in a run you are flying yourself; from then on it
+   is drawn in full, and tapping it says what makes it what it is. What you
+   have seen is kept on this device. AI runs and the tutorial do not count -
+   you have to have met it - and neither does anything flown in Dev Mode,
+   which shows everything without touching your real progress. */
+var oppTab=0,oppSel=-1,OPP_SEEN={};
+try{OPP_SEEN=JSON.parse(localStorage.getItem('vr_opp')||'{}')||{};}catch(e){OPP_SEEN={};}
+function oppKey(t){return t.boss?'b:'+t.nm:t.key;}
+function oppSeen(t){return devMode||!!OPP_SEEN[oppKey(t)];}
+function oppList(tab){return tab?BOSSES:ROSTER.map(function(r){return TYPES[r.k];});}
+function oppName(t){return t.boss?t.nm:t.key.toUpperCase();}
+var OPP_PLURAL={scout:'SCOUTS',drone:'DRONES',brute:'BRUTES',mite:'MITES',
+  splitter:'SPLITTERS',bulwark:'BULWARKS',diver:'DIVERS',carapace:'CARAPACES',
+  knitter:'KNITTERS',phantom:'PHANTOMS',colossus:'THE COLOSSUS'};
+/* What makes each one what it is - each line checked against what the code
+   actually does in the open field, not against the lane game's comments. */
+var OPP_ALIEN_TXT={
+  scout:   'QUICK, FRAGILE AND EVERYWHERE. THE FIRST THING YOU MEET, AND IT COMES STRAIGHT AT YOU.',
+  drone:   'SLOWER THAN A SCOUT BUT TWO AND A HALF TIMES AS TOUGH. IT JUST KEEPS COMING.',
+  brute:   'SLOW AND HEAVY: FIVE TIMES A SCOUT\'S HEALTH, AND ONE OF THE HARDEST HITS IN THE SWARM.',
+  mite:    'THE FASTEST THING OUT HERE. ONE HIT KILLS IT AT ANY DEPTH - THE DANGER IS THAT IT IS ALREADY ON YOU.',
+  splitter:'KILL IT AND IT BURSTS INTO TWO MITES, SO IT FILLS THE SPACE YOU JUST CLEARED.',
+  bulwark: 'CARRIES A SHIELD THAT SOAKS DAMAGE BEFORE ITS HULL TAKES ANY. IT CROSSES YOUR FRONT, THEN LUNGES.',
+  diver:   'STARTS SLOW AND BUILDS TO THREE TIMES ITS SPEED, BARGING OTHER ALIENS OUT OF ITS WAY.',
+  carapace:'ARMOURED: EVERY HIT ON IT DOES 6 LESS DAMAGE. IT WEAVES SIDE TO SIDE AS IT CLOSES IN.',
+  knitter: 'HEALS EVERY ALIEN AROUND IT, AND MENDS ITSELF IF YOU STOP SHOOTING IT. KILL IT FIRST.',
+  phantom: 'FADES OUT FOR A MOMENT EVERY SECOND OR SO - YOUR SHOTS PASS STRAIGHT THROUGH IT WHILE IT IS GONE.',
+  colossus:'HUGE, SLOW AND THE TOUGHEST ALIEN THERE IS. ITS HIT IS THE HEAVIEST OF ANY ALIEN.'};
+/* Bosses differ from each other in health, speed and look, and nothing
+   else, so that is what these say. */
+var OPP_BOSS_TXT={
+  'WARDEN':      'THE FIRST BOSS. SLOW AND HEAVY - A SIEGE RATHER THAN A CHASE.',
+  'SENTINEL':    'THE WARDEN\'S MATCH IN HEALTH AND IN SPEED.',
+  'HIVE':        'A LITTLE TOUGHER THAN THE WARDEN, AND A LITTLE SLOWER.',
+  'REAVER':      'AS TOUGH AS THE WARDEN, AND QUICKER ON ITS FEET.',
+  'DREADNOUGHT': 'ONE OF THE TOUGHEST: A FIFTH MORE HEALTH THAN THE WARDEN, BUT SLOWER.',
+  'INFERNO':     'TOUGHER AND FASTER THAN THE WARDEN, BOTH AT ONCE.',
+  'WRAITH':      'THE FASTEST BOSS AND THE FRAILEST. IT IS ON YOU BEFORE YOU HAVE WORN IT DOWN.',
+  'BEHEMOTH':    'NEARLY A THIRD MORE HEALTH THAN THE WARDEN, AND IT CRAWLS.',
+  'MONOLITH':    'A WALL OF HEALTH - A QUARTER MORE THAN THE WARDEN - AND SLOW.',
+  'THE DEVOURER':'THE LAST AND THE TOUGHEST, WITH 60% MORE HEALTH THAN THE WARDEN. EVERY BOSS AFTER IT IS ANOTHER DEVOURER.'};
+/* The facts under a description. Each boss kill adds the next kind to the
+   swarm, in ROSTER order: only scouts at the start, drones once the first
+   boss falls, and so on - so the nth boss brings ROSTER[n+1]. */
+function oppFacts(t,i){
+  if(t.boss){
+    var nx=ROSTER[i+1];
+    return [[i===0?'EVERY OTHER BOSS IS MEASURED AGAINST IT.':
+               ('HEALTH '+(t.hpk||1).toFixed(2)+'X   SPEED '+(t.spk||1).toFixed(2)+'X THE WARDEN'),'#9fb4cf'],
+            ['HITS FOR '+BOSS_HIT+'. KILLING IT REPAIRS YOUR HULL.','#ff9a9a'],
+            [nx?('ITS FALL BRINGS '+OPP_PLURAL[nx.k]+'.'):'ITS FALL BRINGS NOTHING NEW.','#ffd34d']];
+  }
+  return [['HITS FOR '+(HULL_DMG[t.key]||SEG)+'.','#ff9a9a'],
+          [i===0?'HERE FROM THE START.':('ARRIVES ONCE THE '+BOSSES[i-1].nm.replace('THE ','')+' FALLS.'),'#ffd34d']];
+}
+/* a first sighting: on the screen, in a run you are flying yourself */
+function oppSight(t){
+  var k=oppKey(t);if(OPP_SEEN[k])return;
+  OPP_SEEN[k]=1;
+  try{localStorage.setItem('vr_opp',JSON.stringify(OPP_SEEN));}catch(e){}
+  ups.push({s:'NEW SIGHTING  ',p:oppName(t),col:'#9fb4cf',pc:t.col,
+            life:UP_LIFE*1.6,max:UP_LIFE*1.6});
+  if(ups.length>10)ups.shift();
+}
+function oppCount(tab){
+  var L=oppList(tab),n=0,i;for(i=0;i<L.length;i++)if(oppSeen(L[i]))n++;return n;
+}
+/* Drawn from each one's own pixel grid at a whole-number scale, the same
+   scale for everything on a page, so sizes compare truthfully. Scaling each
+   sprite to fill its box made the colossus look smaller than the scout. */
+function oppImg(t,n,seen){
+  var key=n+(seen?'':'s');
+  t._opp=t._opp||{};
+  if(!t._opp[key]){
+    var c=scaleK(mk(t.rows),n);
+    if(!seen){                                   /* the shape of a thing you have not met */
+      var g=c.getContext('2d');
+      g.globalCompositeOperation='source-in';g.fillStyle='#232a3f';g.fillRect(0,0,c.width,c.height);
+    }
+    t._opp[key]=c;
+  }
+  return t._opp[key];
+}
+/* the biggest whole scale at which every one on the page fits its box */
+function oppScale(tab,aw,ah){
+  var L=oppList(tab),n=99,i,r;
+  for(i=0;i<L.length;i++){r=L[i].rows;
+    n=Math.min(n,Math.floor(aw/r[0].length),Math.floor(ah/r.length));}
+  return Math.max(1,n);
+}
+function oppSprite(t,cx,cy,n,seen){
+  var im=oppImg(t,n,seen);
+  ctx.drawImage(im,Math.round(cx-im.width/2),Math.round(cy-im.height/2));
+}
+function oppCell(i){
+  var n=oppList(oppTab).length,cols=oppTab?5:4,rows=Math.ceil(n/cols),
+      top=80,bot=H-38,gap=8,h=Math.floor((bot-top-(rows-1)*gap)/rows),
+      r=unlkCell(i,cols,top,h,gap),last=n-(rows-1)*cols;
+  if(Math.floor(i/cols)===rows-1&&last<cols){       /* a short last row sits centred */
+    var tw=last*r.w+(last-1)*12;r.x=Math.round((W-tw)/2)+(i%cols)*(r.w+12);
+  }
+  return r;
+}
+function oppCard(){var w=Math.min(W-60,440),h=178;return {x:Math.round((W-w)/2),y:Math.round((H-h)/2)-8,w:w,h:h};}
+function wrapPlain(str,maxw){
+  var ws=str.split(' '),out=[],cur='',i,t;
+  for(i=0;i<ws.length;i++){t=cur?cur+' '+ws[i]:ws[i];
+    if(cur&&txtW(t)>maxw){out.push(cur);cur=ws[i];}else cur=t;}
+  if(cur)out.push(cur);
+  return out;
+}
+function drawOpp(){
+  ctx.fillStyle='rgba(5,4,12,0.92)';ctx.fillRect(0,0,W,H);
+  txtBig('THE OPPOSITION',W/2,14,'#ff8a2b',2);
+  var i,r,L=oppList(oppTab),t,seen,hov,c0=oppCell(0),gn=oppScale(oppTab,c0.w-16,c0.h-26);
+  for(i=0;i<2;i++){
+    r=unlkTabRect(i);var on=(oppTab===i);
+    panel(r,on?'#ffe066':'#3f6490',on?'#16233c':'rgba(10,15,28,0.6)');
+    txt((i?'BOSSES  ':'ALIENS  ')+oppCount(i)+'/'+oppList(i).length,r.x+r.w/2,r.y+7,on?'#ffe066':'#7fb4e8',true);
+  }
+  txt(devMode?'DEV MODE - SHOWING EVERYTHING':
+      (hasMouse()?'MEET ONE IN A RUN TO REVEAL IT. CLICK ONE YOU HAVE MET.':'MEET ONE IN A RUN TO REVEAL IT. TAP ONE YOU HAVE MET.'),
+      W/2,68,devMode?'#ffd34d':'#55708f',true);
+  for(i=0;i<L.length;i++){
+    t=L[i];seen=oppSeen(t);r=oppCell(i);
+    hov=hasMouse()&&oppSel<0&&inRect(r,hovX,hovY);
+    panel(r,seen?(hov?'#ffffff':t.col):(hov?'#5d7a9e':'#2b3340'),'rgba(10,15,28,0.85)');
+    if(seen){ctx.fillStyle=t.col;ctx.fillRect(r.x,r.y,3,r.h);}
+    oppSprite(t,r.x+r.w/2,r.y+(r.h-14)/2+2,gn,seen);
+    txt(seen?oppName(t):'???',r.x+r.w/2,r.y+r.h-12,seen?t.col:'#3a4456',true);
+  }
+  r=unlkBackRect();panel(r,'#3f6490');
+  drawIcon(IC_BACK,r.x+12,r.y+Math.round((r.h-9)/2),'#3f6490');
+  txt('BACK',W/2+8,r.y+8,'#9fd8ff',true);
+  if(oppSel>=0&&oppSel<L.length)drawOppCard(L[oppSel],oppSel);
+}
+function drawOppCard(t,i){
+  var seen=oppSeen(t),c=oppCard(),j,y,ls,f,q,fl,
+      well={x:c.x+12,y:c.y+12,w:112,h:c.h-24},tx=well.x+well.w+12,tw=c.x+c.w-12-tx,
+      tag=(t.boss?'BOSS ':'ALIEN ')+(i+1)+' OF '+(t.boss?BOSSES.length:ROSTER.length);
+  ctx.fillStyle='rgba(3,5,12,0.82)';ctx.fillRect(0,0,W,H);
+  panel(c,seen?t.col:'#3f6490','#0a0f1c');
+  ctx.fillStyle='#070a12';ctx.fillRect(well.x,well.y,well.w,well.h);
+  oppSprite(t,well.x+well.w/2,well.y+well.h/2,oppScale(t.boss?1:0,well.w-12,well.h-12),seen);
+  y=c.y+14;
+  txt(seen?oppName(t):'???',tx,y,seen?t.col:'#5d7a9e');
+  txt(tag,tx+tw-txtW(tag),y,'#3f6490');
+  ctx.fillStyle=seen?t.col:'#2b3340';ctx.fillRect(tx,y+11,18,2);
+  y+=22;
+  if(!seen){
+    txt('NOT SEEN YET.',tx,y,'#9fb4cf');
+    ls=wrapPlain('MEET IT IN A RUN OF YOUR OWN AND IT WILL BE REVEALED HERE.',tw);
+    for(j=0;j<ls.length;j++)txt(ls[j],tx,y+14+j*10,'#55708f');
+  }else{
+    ls=wrapPlain(t.boss?OPP_BOSS_TXT[t.nm]:OPP_ALIEN_TXT[t.key],tw);
+    for(j=0;j<ls.length;j++)txt(ls[j],tx,y+j*10,'#e6eefb');
+    y+=ls.length*10+8;
+    f=oppFacts(t,i);
+    for(j=0;j<f.length;j++){fl=wrapPlain(f[j][0],tw);
+      for(q=0;q<fl.length;q++){txt(fl[q],tx,y,f[j][1]);y+=10;}}
+  }
+  txt(hasMouse()?'CLICK ANYWHERE TO CLOSE':'TAP ANYWHERE TO CLOSE',c.x+c.w/2,c.y+c.h-12,'#3f6490',true);
+}
+
+/* ================= dev mode =================
+   For testing: shows everything a new player has to earn, and keeps every
+   run it flies off the leaderboard. It takes a password. The password itself
+   is not in this file - the repository is public - only a salted hash of it,
+   run through SHA-256 twenty thousand times so that guessing is slow. That
+   keeps players out; it cannot stop someone who rewrites the page itself,
+   which is why Dev Mode only ever shows things and never posts anything. */
+var devMode=false;
+try{devMode=localStorage.getItem('vr_dev')==='1';}catch(e){}
+var DEV_SALT='void-runner-endless/dev/v1|',DEV_ITER=20000,
+    DEV_HASH='9bc1623f0038afa146ad8cf351ccb38ef6bf2c62d10bfff209bc860a53b14d93';
+var SHA_K=[0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+function sha256(m){
+  var l=m.length,n=((l+9+63)>>6)<<6,b=new Uint8Array(n),Hh=[0x6a09e667,0xbb67ae85,0x3c6ef372,
+      0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19],w=new Array(64),i,j,bits=l*8;
+  b.set(m);b[l]=0x80;
+  b[n-4]=(bits>>>24)&255;b[n-3]=(bits>>>16)&255;b[n-2]=(bits>>>8)&255;b[n-1]=bits&255;
+  for(i=0;i<n;i+=64){
+    for(j=0;j<16;j++)w[j]=(b[i+4*j]<<24)|(b[i+4*j+1]<<16)|(b[i+4*j+2]<<8)|b[i+4*j+3];
+    for(j=16;j<64;j++){var x=w[j-15],y=w[j-2];
+      w[j]=(w[j-16]+(((x>>>7)|(x<<25))^((x>>>18)|(x<<14))^(x>>>3))+w[j-7]+
+            (((y>>>17)|(y<<15))^((y>>>19)|(y<<13))^(y>>>10)))|0;}
+    var a=Hh[0],bb=Hh[1],c=Hh[2],d=Hh[3],e=Hh[4],f=Hh[5],g=Hh[6],h=Hh[7];
+    for(j=0;j<64;j++){
+      var t1=(h+(((e>>>6)|(e<<26))^((e>>>11)|(e<<21))^((e>>>25)|(e<<7)))+((e&f)^(~e&g))+SHA_K[j]+w[j])|0,
+          t2=((((a>>>2)|(a<<30))^((a>>>13)|(a<<19))^((a>>>22)|(a<<10)))+((a&bb)^(a&c)^(bb&c)))|0;
+      h=g;g=f;f=e;e=(d+t1)|0;d=c;c=bb;bb=a;a=(t1+t2)|0;
+    }
+    Hh[0]=(Hh[0]+a)|0;Hh[1]=(Hh[1]+bb)|0;Hh[2]=(Hh[2]+c)|0;Hh[3]=(Hh[3]+d)|0;
+    Hh[4]=(Hh[4]+e)|0;Hh[5]=(Hh[5]+f)|0;Hh[6]=(Hh[6]+g)|0;Hh[7]=(Hh[7]+h)|0;
+  }
+  var out=new Uint8Array(32);
+  for(i=0;i<8;i++){out[4*i]=Hh[i]>>>24;out[4*i+1]=(Hh[i]>>>16)&255;
+                   out[4*i+2]=(Hh[i]>>>8)&255;out[4*i+3]=Hh[i]&255;}
+  return out;
+}
+function utf8(str){
+  if(typeof TextEncoder!=='undefined')return new TextEncoder().encode(str);
+  var s2=unescape(encodeURIComponent(str)),o=new Uint8Array(s2.length),i;
+  for(i=0;i<s2.length;i++)o[i]=s2.charCodeAt(i);
+  return o;
+}
+function devCheck(pw){
+  var x=utf8(DEV_SALT+pw),i,hx='';
+  for(i=0;i<DEV_ITER;i++)x=sha256(x);
+  for(i=0;i<x.length;i++)hx+=(x[i]<16?'0':'')+x[i].toString(16);
+  return hx===DEV_HASH;
+}
+function setDev(on){
+  devMode=!!on;
+  try{if(devMode)localStorage.setItem('vr_dev','1');else localStorage.removeItem('vr_dev');}catch(e){}
+}
+/* top left of the home screen, the mirror of the full screen button */
+function devRect(){return {x:LB_PAD,y:5,w:30,h:30};}
+function drawDevBtn(){
+  if(askName)return;
+  var r=devRect(),hov=hasMouse()&&inRect(r,hovX,hovY),
+      col=devMode?'#ffd34d':(hov?'#8fb4e8':'#45617f');
+  panel(r,col,devMode?'#1a1608':'rgba(10,15,28,0.6)');
+  txt('DEV',r.x+Math.round(r.w/2),r.y+Math.round((r.h-FH)/2),col,true);
+  /* under the button, not beside it: beside it ran into the title */
+  if(devMode){
+    txt('DEV MODE ON',r.x,r.y+r.h+5,'#ffd34d');
+    txt(hasMouse()?'CLICK TO TURN OFF':'TAP TO TURN OFF',r.x,r.y+r.h+16,'#8a6d16');
+  }
+}
+function openDevPrompt(){
+  promptMode='dev';codeMsg='';codeBusy=false;
+  askName=true;nameEdit=true;nameDraft='';
+  if(nameIn){nameIn.value='';nameIn.setAttribute('maxlength','40');
+    nameIn.setAttribute('type','password');nameIn.setAttribute('autocapitalize','off');
+    placeNameInput();nameIn.style.display='block';
+    try{nameIn.focus({preventScroll:true});}catch(e){try{nameIn.focus();}catch(e2){}}}
 }
 var ROWSTYLE={
   'SOUND':        {c:'#4fa3ff',t:'#9fd8ff',i:IC_SPEAK},
@@ -8881,6 +9738,9 @@ var ROWSTYLE={
      the two other reds in the interface, RESTART RUN and the menu's SETTINGS,
      are on screens this one never shares. */
   'CARD GUIDE':   {c:'#ff5555',t:'#ffc2c2',i:IC_HELP},
+  /* the colours and icons they wore on the home screen */
+  'TUTORIAL':     {c:'#4fa3ff',t:'#bfe3ff',i:IC_HELP},
+  'AI RUN':       {c:'#7cf0c0',t:'#c9ffe9',i:IC_EYE},
   'BACK':         {c:'#4fc01f',t:'#b9ffa8',i:IC_BACK},
   'RESUME':       {c:'#4fc01f',t:'#b6ffb0',i:IC_PLAY},
   'SOUND':        {c:'#4fa3ff',t:'#9fd8ff',i:IC_SPEAK},
@@ -9007,9 +9867,9 @@ function tutSteps(){var pc=hasMouse(),fs=fsApi(),A={dock:'auto'};return [
   /* the boss clock pauses while one is alive, so the gap is counted from
      the kill, roughly */
   ['THE CLOCK',['THIS IS HOW LONG YOU HAVE LASTED IN THIS RUN.',
-    'THE FIRST BOSS COMES AT '+clockTxt(BOSS_FIRST)+', THE NEXT ABOUT '+clockTxt(BOSS_EVERY)+' AFTER YOU KILL IT. BOSSES STAY ON THE MAP UNTIL YOU KILL THEM.',
+    'THE FIRST BOSS COMES AT '+clockTxt(BOSS_FIRST)+', THE NEXT ABOUT '+clockTxt(BOSS_EVERY)+' AFTER YOU KILL IT. THEY STAY UNTIL KILLED.',
     'EACH KILL REPAIRS YOUR HULL AND BRINGS A NEW SPECIES OF ALIEN.',
-    'IF A BOSS TOUCHES YOU, YOUR RUN ENDS ON THE SPOT...'],'clock',A],
+    'A BOSS HITS FOR '+BOSS_HIT+', MORE THAN A NEW HULL. A CHARGED FORCE FIELD TAKES IT ALL.'],'clock',A],
   ['MINIMAP AND SETTINGS',['TOP RIGHT IS THE MINIMAP: THE AREA AROUND YOU. YOU ARE THE SHIP IN THE MIDDLE.',
     'DEBRIS, WRECKS AND BOSSES SHOW ON IT - A BOSS OFF THE EDGE SITS ON THE RIM, POINTING THE WAY.',
     [['MINIMAP',TUT_BTNC],[pc?'- CLICK IT FOR THE FULL MAP, OR HOLD TAB.':'- TAP IT TO OPEN THE FULL MAP.',null]],
@@ -9037,6 +9897,7 @@ function tutSteps(){var pc=hasMouse(),fs=fsApi(),A={dock:'auto'};return [
       :'THEY SHOW WHENEVER YOU LEVEL UP, PAUSE, OR OPEN THE MAP.',
     'A STAT WHOSE MOD YOU HAVE NOT INSTALLED STAYS AT ITS STARTING VALUE.'],'stats',A],
   ['SURVIVAL AND DAMAGE',[[['HULL INTEGRITY',C_HULL],['AND',null],['FORCE FIELD',SH_COL],['- HOW MUCH YOU CAN TAKE, AS A MULTIPLIER AND IN POINTS.',null]],
+    [['DEFENSIVE FRAME',C_FRAME],['- SPIKES THAT HURT WHAT HITS YOU.',null]],
     [['FIRE RATE',C_FIRE],['- HOW MUCH FASTER EVERY WEAPON FIRES.',null]],
     [['DAMAGE',C_DMG],['- WHAT EVERY HIT IS MULTIPLIED BY.',null]],
     [['CRITICAL CHANCE',C_CRIT],['- HOW OFTEN A HIT CRITS.',null]],
@@ -9359,7 +10220,7 @@ function tutTargetFor(n){
        every label */
     return [{x:r.x-4,y:r.y-7,w:r.w+8,h:r.h+12}];}
   if(k==='statsA'||k==='statsB'){r=statPanel();
-    var a0=k==='statsA'?0:7,a1=k==='statsA'?6:READ_SLOTS-1;
+    var a0=k==='statsA'?0:8,a1=k==='statsA'?7:READ_SLOTS-1;
     return [{x:r.x-4,y:readSlotY(a0)-4,w:r.w+8,h:readSlotY(a1)-readSlotY(a0)+READ_TALL+4}];}
   if(k==='weapons'||k==='mods'){var pn=k==='mods'?1:0,
       t0=loBoxRect(pn,0),t3=loBoxRect(pn,3),L=loadoutRect();
@@ -9779,8 +10640,8 @@ function render(){
     drawHeals();drawDmgNums();
     /* not while launching: the flying ship IS the ship until it lands, and
        two of them on screen at once is worse than none */
-    if((state===PLAY||state===LEVELUP||state===SETTINGS||state===TUT||state===SALV)&&!launching()){
-      drawShip();drawShield();
+    if((state===PLAY||state===LEVELUP||state===SETTINGS||state===TUT||state===SALV||state===SHARD)&&!launching()){
+      drawAttract();drawEscorts();drawShip();drawShield();
     }
     ctx.restore();                     /* back to screen coordinates */
     drawUpPops();                      /* a readout, so it stays put */
@@ -9825,6 +10686,8 @@ function render(){
       else txt('DEMO  FROM W'+startedAt,W/2,H-18,'#4fa3ff',true);
     if(probed&&!testRun&&(state===PLAY||state===LEVELUP))
       txt('DEV CONSOLE USED  -  THIS RUN IS NOT ON THE BOARD',W/2,H-18,'#ff9c8a',true);
+    else if(devMode&&!testRun&&(state===PLAY||state===LEVELUP))
+      txt('DEV MODE  -  THIS RUN IS NOT ON THE BOARD',W/2,H-18,'#ffd34d',true);
     if(alarmT>0){
       ctx.fillStyle='rgba(255,70,70,'+(0.30*alarmT/0.6).toFixed(3)+')';
       ctx.fillRect(0,0,W,H);
@@ -9837,6 +10700,7 @@ function render(){
      behind this" also decided whether the screen itself got drawn. */
   if(state===LEVELUP)drawLevelUp();
   if(state===SALV)drawSalvage();
+  if(state===SHARD)drawShard();
   if(state===SETTINGS)drawSettings();
   drawReadouts();
 
@@ -9844,6 +10708,7 @@ function render(){
   drawWTipLate();
   if(state===INFO)drawInfo();
   if(state===UNLK)drawUnlocks();
+  if(state===OPP)drawOpp();
   if(state===TUT)drawTutorial();
   if(state===PICK)drawPick();
   if(state===BOARD)drawBoard();
@@ -9975,6 +10840,7 @@ function drawMenuScreen(al,withShip){
       else if(mlab==='AI RUN')drawIcon(IC_EYE,mr.x+14,icy-4,ch);
       else if(mlab==='TUTORIAL')drawIcon(IC_HELP,mr.x+14,icy-4,ch);
       else if(mlab==='UNLOCKS')drawIcon(IC_KEY,mr.x+13,icy-4,ch);
+      else if(mlab==='THE OPPOSITION')drawIcon(IC_ALIEN,mr.x+12,icy-4,ch);
       else drawGear(ch,mr.x+19,icy);
       txt(mlab,mr.x+Math.round(mr.w/2),icy-3,ch,true);
     }
@@ -9983,7 +10849,7 @@ function drawMenuScreen(al,withShip){
     txt(VERSION,W/2,H-13,'#2e3f58',true);
   ctx.globalAlpha=1;
   if(withShip)drawShipBlock();
-  if(state===MENU)drawFsBtn();
+  if(state===MENU){drawFsBtn();drawDevBtn();}
 }
 
 /* ================= loop ================= */
@@ -10112,6 +10978,34 @@ window.__E={s:function(){return{state:state,PLAY:PLAY,wi:wi,level:level,secs:run
       hp:hp,sh:+sh.toFixed(1)};},
   load:function(w,m){if(w)loadW=w.slice();if(m)loadM=m.slice();return {w:loadW,m:loadM};},
   head:function(){return head;},
+  items:function(){return {frags:frags,tot:fragsTot,need:shardNeed,shards:shardsGot,q:shardQ,
+    n:JSON.parse(JSON.stringify(itemN)),escorts:escorts.length,state:state,t:shardT,
+    item:shardItem?shardItem.id:null,r:shardR,kills:kills};},
+  shardNext:function(r,id){shardForce=r;shardForceId=id||null;shardQ++;return shardQ;},
+  escSample:function(){var o=[],i;for(i=0;i<bullets.length;i++)if(bullets[i].w==='esc')
+    o.push({d:bullets[i].d,cc:bullets[i].cc,cm:bullets[i].cm,pc:bullets[i].pc});
+    var mg=null;for(i=0;i<bullets.length;i++)if(bullets[i].w==='mg'){mg={d:bullets[i].d,pc:bullets[i].pc};break;}
+    return {esc:o.slice(0,3),n:o.length,mg:mg};},
+  gemInfo:function(){var far=0,i;for(i=0;i<gems.length;i++)if(Math.hypot(gems[i].x-ship.x,gems[i].y-ship.y)>pickR())far++;
+    return {n:gems.length,far:far,pickR:pickR(),xp:xp,lvl:level};},
+  dropGemsAround:function(n,d){for(var i=0;i<n;i++){var a=i/n*Math.PI*2;dropGem(ship.x+Math.cos(a)*d,ship.y+Math.sin(a)*d,1);}return gems.length;},
+  giveItem:function(id,k){for(var q=0;q<(k||1);q++)gainItem(itemById(id));return itemN[id];},
+  stats:function(){return {dmg:upDmg,fire:upFire,crit:upCrit,luck:upLuck,thrust:upThrust,top:shipTop(),
+    hull:upHull,hp:hp,hpMax:hpMax(),pick:upPick,pickR:pickR(),xp:upXp,critd:upCritD,
+    field:upField,fp:shMax(),sh:sh,frame:upFrame,thorn:thornDmg()};},
+  addXp:function(n){addXp(n);return {xp:xp,need:xpNeed,pend:pendLv,state:state};},
+  addFrags:function(n){frags+=n;fragsTot+=n;while(frags>=shardNeed){frags-=shardNeed;shardQ++;shardNeed=Math.round(shardNeed*SHARD_GROW);}return shardQ;},
+  opp:function(){return {dev:devMode,seen:JSON.parse(JSON.stringify(OPP_SEEN)),tab:oppTab,sel:oppSel,
+    aliens:oppList(0).map(function(t){return {k:oppKey(t),w:t.w,h:t.h,seen:oppSeen(t)};}),
+    bosses:oppList(1).map(function(t){return {k:oppKey(t),w:t.w,h:t.h,seen:oppSeen(t)};}),
+    cells:oppList(oppTab).map(function(t,i){return oppCell(i);}),devRect:devRect()};},
+  ui:function(){return {menu:MENU_ITEMS.map(function(m,i){return {lab:m[0],r:menuRect(i)};}),
+    page:(state===SETTINGS&&setPage===0)?pageRows().map(function(r,i){return {lab:r[0],r:pageRect(i)};}):null,
+    gp:(state===SETTINGS&&setPage===3)?gpRows().map(function(r,i){return {lab:r[0],r:gpRect(i)};}):null,
+    back:backRect(),state:state,setPage:setPage,
+    unlk:state===UNLK?unlkTiles().map(function(t){return {lab:t.lab,r:t.r};}):null,
+    unlkTabs:[0,1,2].map(unlkTab3Rect),unlkTab:unlkTab,unlkSel:unlkSel};},
+  vel:function(){return {x:vel.x,y:vel.y,head:head,top:shipTop()};},
   wpn:function(){return {w:loadW,m:loadM,missiles:missiles.length,blasts:blasts.length,
     bullets:bullets.length,kinds:bullets.reduce(function(o,b){o[b.w]=(o[b.w]||0)+1;return o;},{}),
     sn:wpn.sniper.aim,head:head,aim:aim};},
@@ -10124,6 +11018,13 @@ window.__E={s:function(){return{state:state,PLAY:PLAY,wi:wi,level:level,secs:run
     return {luck:luck,want:w,got:got.map(function(c){return c/n;}),n:n};
   },
   mix:function(){return {at:LUCK_AT,mix:LUCK_MIX,full:LUCK_FULL};},
+  shardOdds:function(luck,n){
+    var keep=upLuck;upLuck=luck;
+    var w=rarityWeights(SHARD_MIX),c=rarityWeights(),got=[0,0,0,0],i;
+    for(i=0;i<n;i++)got[rollRarity(SHARD_MIX)]++;
+    upLuck=keep;
+    return {luck:luck,want:w,cards:c,got:got.map(function(x){return x/n;}),n:n};
+  },
   /* deals n real hands through openLevelUp, exactly as a level-up does, and
      tallies what came up and at what rarity */
   realHands:function(n){
@@ -10386,6 +11287,7 @@ window.__E={s:function(){return{state:state,PLAY:PLAY,wi:wi,level:level,secs:run
     return n;},
   sendBoss:function(){bossT=0.01;return bossSeen;},
   god:function(){invT=1e9;return invT;},
+  mortal:function(){invT=0;return invT;},
   ai:function(on){autoPlay=!!on;return autoPlay;},
   /* which of these salvage parts the bot would take - read only */
   botPick:function(ids){var ch=ids.map(function(id){return {u:upById(id),r:SALV_R};});
@@ -10408,6 +11310,7 @@ window.__E={s:function(){return{state:state,PLAY:PLAY,wi:wi,level:level,secs:run
     var sp=statPanel(),tp=tallyPanel(),ys=[],i;
     for(i=0;i<READ_SLOTS;i++)ys.push(readSlotY(i));
     return {W:W,H:H,FX:FX,FR:FR,stat:sp,tally:tp,slots:ys,gear:gearRect(),mm:MM,
+            cards:[cardRect(0),cardRect(1),cardRect(2)],
             page:setPage,
             rows:statList().map(function(r){
               return {name:r[0],val:r[1],col:r[2],built:!!r[3],
@@ -10498,14 +11401,14 @@ window.__E={s:function(){return{state:state,PLAY:PLAY,wi:wi,level:level,secs:run
 /* Everything above that can change a run marks it as touched. The few that
    only READ are left alone, so looking does not cost a run its place. */
 (function(){
-  var readOnly={s:1,botDbg:1,botPick:1,map:1,chart:1,deck:1,mix:1,curve:1,wpn:1,near:1,kills:1,lu:1,
+  var readOnly={s:1,vel:1,opp:1,ui:1,items:1,stats:1,shardOdds:1,escSample:1,gemInfo:1,botDbg:1,botPick:1,map:1,chart:1,deck:1,mix:1,curve:1,wpn:1,near:1,kills:1,lu:1,
                 luBtns:1,bosses:1,head:1,shotLogGet:1,dummyHits:1,dummyHp:1,curseStats:1,
                 wstat:1,wtip:1,dealt:1,losTo:1,tut:1,wrecks:1};
   Object.keys(window.__E).forEach(function(k){
     var f=window.__E[k];
     if(typeof f!=='function'||readOnly[k])return;
     window.__E[k]=function(){
-      if(state===PLAY||state===LEVELUP||state===SETTINGS||state===SALV)probed=true;
+      if(state===PLAY||state===LEVELUP||state===SETTINGS||state===SALV||state===SHARD)probed=true;
       return f.apply(this,arguments);
     };
   });
