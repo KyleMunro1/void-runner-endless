@@ -812,7 +812,14 @@ var shipTheme=1;                       /* blue stays the default hull */
 /* stored by name, so reordering the grid never repaints someone's ship */
 try{var _st=localStorage.getItem('vr_ship');
   if(_st!==null)for(var si0=0;si0<SHIP_THEMES.length;si0++)
-    if(SHIP_THEMES[si0].k===_st)shipTheme=si0;}catch(e){}
+    if(SHIP_THEMES[si0].k===_st)shipTheme=si0;
+  /* A saved personal hull is only kept if the saved id still unlocks it.
+     The id itself is not loaded until much further down, so it is read
+     straight from storage here - this has to happen before the first sprite
+     is built, and rebuilding it later from down there crashed the page. */
+  var _pid0=localStorage.getItem('vr_pid')||'';
+  if(SHIP_THEMES[shipTheme].only&&idHash(_pid0)!==SHIP_THEMES[shipTheme].only)shipTheme=1;
+}catch(e){}
 for(var ti=0;ti<SHIP_THEMES.length;ti++){
   /* no glint declared means the edge is simply part of the wing */
   if(!SHIP_THEMES[ti].H)SHIP_THEMES[ti].H=SHIP_THEMES[ti].A;
@@ -1459,12 +1466,12 @@ function hasMouse(){
 }
 try{var _al=localStorage.getItem('vr_auto');if(_al!==null)autoLevel=(_al==='1');}catch(e){}
 /* the machine gun's: it keeps the old names because it was the only gun */
-function fireGap(){return 1/(FIRE_RATE*wFire('mg'));}
+function fireGap(){return 1/(FIRE_RATE*wFire('mg')*adrenMul());}
 function bulletDmg(){return DMG*upDmg;}
 function pct(m){return Math.round((m-1)*100);}
 
 /* ================= waves ================= */
-var VERSION='V2.148';
+var VERSION='V2.162';
 var MAXWAVE=100;
 /* Difficulty is carried by HP, speed, concurrency and spawn rate rather than
    by ever-longer waves, so a late wave is savage but still finishes. */
@@ -1688,9 +1695,10 @@ var P_SHIELD=0.25;
    Each fix was a patch on the last patch.
    The table has no seams because there is nothing to stitch. Every row is a
    mix someone chose, the curve joins them, and tuning is moving a number
-   rather than reasoning about spreads and warps. Rows must each sum to 100
-   and must not let any tier fall as luck rises; luckCheck below enforces
-   both, and the tests read this table rather than restating it. */
+   rather than reasoning about spreads and warps. Rows must each sum to 100,
+   and the chance of a tier OR BETTER must never fall as luck rises - a tier
+   on its own can, rare does as ultra takes over. The tests read the tables
+   rather than restating them. */
 var LUCK_FULL=1000;
 /* luck%, then the mix at that luck: common / rare / ultra / insanity */
 var LUCK_AT =[0,  50, 100, 150, 200, 250, 400, 600, 800,  1000];
@@ -1704,10 +1712,27 @@ var LUCK_MIX=[[95,  4,  0.9, 0.1],
               [ 3, 18, 49,  30  ],
               [0.5, 5, 40,  54.5],
               [ 0,  0,  0, 100  ]];
-/* Item shards start kinder than upgrade cards (86 / 12 / 1.9 / 0.1 with no
-   luck at all) and then follow the same curve as luck rises - from 50% luck
-   up the two are identical. */
-var SHARD_MIX=[[86, 12, 1.9, 0.1]].concat(LUCK_MIX.slice(1));
+/* Item shards have their own curve, and it does NOT end on all gold. Cards
+   at full luck are all insanity, which is the point of chasing luck there -
+   but items stack, several golds are not worth a second copy, and a pile of
+   commons is worth a lot. So shards start where they did (86 / 12 / 1.9 /
+   0.1 with no luck at all) and level off at 15 / 35 / 35 / 15.
+   The rows between are the old curve eased into that ceiling: each tier's
+   tier-or-better chance follows the old one while it is far below the cap
+   and bends smoothly up to it, so low luck plays as it did - 100% luck is
+   43 / 44 / 11 / 2 against 38 / 48 / 12 / 2 - and every luck point still
+   buys something all the way to 1000. Worth revisiting once each rarity has
+   a deeper pool of items. */
+var SHARD_MIX=[[86,  12,   1.9,  0.1],
+               [61.5,31.7, 5.8,  1  ],
+               [43,  44,  11,    2  ],
+               [35,  47.5,14.8,  2.7],
+               [30,  48.2,17.5,  4.3],
+               [26,  48,  20.4,  5.6],
+               [20.5,43,  27.4,  9.1],
+               [17,  37.8,32.2, 13  ],
+               [15.3,35.8,34.3, 14.6],
+               [15,  35,  35,   15  ]];
 /* Fritsch-Carlson monotone cubic. Monotone is the whole point: an ordinary
    spline overshoots between anchors, and an overshoot here means a tier's
    odds DIPPING as luck rises - the one thing a luck curve must never do, and
@@ -1729,7 +1754,8 @@ function luckAt(col,x,M){
 }
 function rarityWeights(M){
   var n=RARITY.length,L=Math.max(0,Math.min(LUCK_FULL,upLuck)),w=[],i,t=0,v;
-  if(L>=LUCK_FULL){for(i=0;i<n;i++)w.push(0);w[n-1]=1;return w;}
+  /* Full luck is simply the table's last row: all insanity for cards, the
+     shard table's own ceiling for items. */
   for(i=0;i<n;i++){v=luckAt(i,L,M);if(!(v>0))v=0;w.push(v);t+=v;}
   if(!(t>0)){for(i=0;i<n;i++)w[i]=0;w[0]=1;return w;}   /* never deal nothing */
   for(i=0;i<n;i++)w[i]/=t;
@@ -1792,7 +1818,11 @@ var onMaster=true,onMusic=true,onShot=true;
 var sndMaster=1.0,sndMusic=1.0,sndShot=1.0;
 try{var _sv=JSON.parse(localStorage.getItem('vr_snd')||'null');
   if(_sv){onMaster=!!_sv.a;onMusic=!!_sv.b;onShot=!!_sv.c;
-    sndMaster=+_sv.d;sndMusic=+_sv.e;sndShot=+_sv.f;}}catch(e){}
+    sndMaster=vol01(_sv.d);sndMusic=vol01(_sv.e);sndShot=vol01(_sv.f);}}catch(e){}
+/* A saved level that is missing or not a number (an older save, a garbled
+   one) used to load as NaN - and a NaN volume reaches the audio engine as a
+   value it refuses with an error. Anything that is not a number is full. */
+function vol01(v){v=+v;return (v===v&&isFinite(v))?Math.max(0,Math.min(1,v)):1;}
 function saveSnd(){try{localStorage.setItem('vr_snd',JSON.stringify(
   {a:onMaster,b:onMusic,c:onShot,d:sndMaster,e:sndMusic,f:sndShot}));}catch(e){}}
 function vmul(){return onMaster?sndMaster:0;}
@@ -1800,7 +1830,8 @@ function musVol(){return vmul()*(onMusic?sndMusic:0);}
 function shotVol(){return vmul()*(onShot?sndShot:0);}
 function ac(){
   if(!AC){try{AC=new (window.AudioContext||window.webkitAudioContext)();}catch(e){AC=null;}}
-  if(AC&&AC.state==='suspended')AC.resume();
+  if(AC&&AC.state==='suspended'){
+    try{var p=AC.resume();if(p&&p.catch)p.catch(function(){});}catch(e){}}
   return AC;
 }
 function beep(f,dur,vol,type,slide,ch){
@@ -1809,7 +1840,7 @@ function beep(f,dur,vol,type,slide,ch){
      one go, which without this lands as a single burst of noise. */
   if(tutQuiet)return;
   var lv=vol*vmul()*(ch===undefined?1:ch);
-  if(lv<=0.0002)return;
+  if(!(lv>0.0002))return;           /* written this way round so NaN stops here too */
   var a=ac();if(!a)return;
   var o=a.createOscillator(),g=a.createGain();
   o.type=type||'square';o.frequency.setValueAtTime(f,a.currentTime);
@@ -1824,8 +1855,9 @@ function beep(f,dur,vol,type,slide,ch){
 /* white noise pushed through a sweeping filter - this is what gives the
    explosions body instead of the thin beeps they were before */
 function burstNoise(dur,vol,f0,f1,q,type){
-  if(vol*vmul()<=0.0002)return;var a=ac();if(!a)return;
-  var n=Math.floor(a.sampleRate*dur),b=a.createBuffer(1,n,a.sampleRate),d=b.getChannelData(0);
+  if(!(vol*vmul()>0.0002))return;var a=ac();if(!a)return;
+  var n=Math.floor(a.sampleRate*dur);if(!(n>=1))return;
+  var b=a.createBuffer(1,n,a.sampleRate),d=b.getChannelData(0);
   for(var i=0;i<n;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/n,1.8);
   var src=a.createBufferSource();src.buffer=b;
   var flt=a.createBiquadFilter();flt.type=type||'lowpass';
@@ -2057,6 +2089,23 @@ MUS.stop=function(){
   MUS.playing=false;
   if(MUS.timer){clearInterval(MUS.timer);MUS.timer=null;}
 };
+/* Sound must never be able to stop the game. Every sound is played in the
+   middle of something else - picking a card plays one after the card is
+   taken and before the screen closes - so a sound the phone refuses (a
+   mobile browser can, with an error, while its audio is in an odd state)
+   threw out of that half-finished job: the card was spent, the screen
+   stayed up with nothing left to pick, and taps did nothing until the audio
+   was switched off. Now a failed sound is just a sound that did not play. */
+var audioErrs=0,audioErrLast='';
+function safeAudio(f){
+  return function(){try{return f.apply(this,arguments);}
+    catch(e){audioErrs++;audioErrLast=String((e&&e.message)||e);return undefined;}};
+}
+ac=safeAudio(ac);beep=safeAudio(beep);burstNoise=safeAudio(burstNoise);noise=safeAudio(noise);
+mgain=safeAudio(mgain);mtone=safeAudio(mtone);mkick=safeAudio(mkick);mhat=safeAudio(mhat);
+msnare=safeAudio(msnare);mstab=safeAudio(mstab);musicTick=safeAudio(musicTick);syncVol=safeAudio(syncVol);
+MUS.start=safeAudio(MUS.start);MUS.stop=safeAudio(MUS.stop);
+(function(){for(var k in sfx)if(typeof sfx[k]==='function')sfx[k]=safeAudio(sfx[k]);})();
 
 /* ================= stars ================= */
 var stars=[];
@@ -2110,8 +2159,15 @@ function clashX(w){return Math.min(46,Math.floor(FIELD_W/laneCount(w))-3);}
 
 /* An alien is worth a flat amount. SCORE banks the raw figure so runs stay
    comparable, while XP is what the multiplier acts on. */
+/* The fraction is carried rather than rounded away on every pickup. Rounding
+   each one made a gem pay differently on its own than inside a pile - at
+   1.25x a 1 XP gem paid 1 alone and 1.25 in a pile - so packing far gems
+   together was quietly changing what they were worth. */
+var xpFrac=0;
 function addXp(n){
-  xp+=Math.max(1,Math.round(n*upXp));
+  var g=n*upXp*rushMul()+xpFrac,whole=Math.floor(g);
+  xpFrac=g-whole;
+  xp+=whole;
   while(xp>=xpNeed){xp-=xpNeed;level++;xpNeed=xpForLevel(level);pendLv++;}
 }
 /* Score and experience used to arrive together the instant something died,
@@ -2125,7 +2181,38 @@ var gems=[],gemsSeen=0,gemsGot=0;
    job the moment it became a card, and a stale 78 sitting next to a base
    that is now 50 is exactly the constant someone reaches for by mistake. */
 var GEM_PULL=400,GEM_PICK=9;
-function dropGem(x,y,n){gems.push({x:x,y:y,v:n,t:0});gemsSeen++;}
+function dropGem(x,y,n){gems.push({x:x,y:y,v:n,t:0,c:1});gemsSeen++;}
+/* Gems are never thrown away. They used to be deleted the moment you were
+   about 800 m from them, so a field you cleared and came back to was empty,
+   the ATTRACTION DEVICE could only pull in what was near you, and every gem
+   lost that way sat in SALVAGE as a miss you could never make up.
+   Keeping them all is a lot of gems - a 30-minute run drops around 30,000 -
+   so once there are more than GEM_PACK_AT, the ones well off screen are
+   folded together, one pile per GEM_CELL square, carrying the XP and the
+   count of every gem in it. Nothing is lost: a pile pays out exactly what
+   its gems would have, and counts as all of them in SALVAGE. */
+var GEM_PACK_AT=300,GEM_CELL=128,gemPackT=0,gemSndT=-1;
+function packGems(){
+  var cells={},keep=[],R=cullR(),i,g,k,h;
+  for(i=0;i<gems.length;i++){
+    g=gems[i];
+    if(g.vac||Math.hypot(g.x-ship.x,g.y-ship.y)<=R){keep.push(g);continue;}
+    k=Math.floor(g.x/GEM_CELL)+','+Math.floor(g.y/GEM_CELL);
+    h=cells[k];
+    if(h){h.v+=g.v;h.c=(h.c||1)+(g.c||1);}
+    else{cells[k]=g;keep.push(g);}
+  }
+  gems=keep;
+}
+/* SALVAGE counts a gem the ATTRACTION DEVICE has already claimed as got: it
+   is on its way home and nothing can stop it, so pausing while the pull is
+   still in the air should not read as gems you missed. */
+function salvShown(){
+  if(!gemsSeen)return '-';
+  var got=gemsGot,i;
+  for(i=0;i<gems.length;i++)if(gems[i].vac)got+=gems[i].c||1;
+  return Math.round(Math.min(1,got/gemsSeen)*100)+'%';
+}
 /* insanity pays half its push again on every gem */
 function killReward(n,x,y){dropGem(x,y,Math.round(n*(1+0.5*curse())));}
 /* setPage: 0 main, 1 ship colour, 2 sound */
@@ -2548,7 +2635,7 @@ function autoPick(){
    the cards you just turned down when there are others to offer. */
 var REFRESH_MAX=3,refreshLeft=REFRESH_MAX;
 function luBtnRect(i){
-  var n=cardCount(),top=luStack().ys[2]+n*CARD_H+(n-1)*CARD_GAP+10,
+  var n=cardCount(),cd=cardDims(n),top=luStack().ys[2]+n*cd.h+(n-1)*cd.g+10,
       w=Math.floor((CARD_W-8)/2);
   return {x:cardsL()+i*(w+8),y:top,w:w,h:20};
 }
@@ -2597,8 +2684,9 @@ function applyChoice(i,force){
   /* Not while auto levelling: that reads the card for you in no time at all,
      and at high luck it fires often enough that the grace would be permanent. */
   if(!autoLevel){invT=Math.max(invT,LVL_INVULN);lvlInvT=LVL_INVULN;}
-  pendLv--;choices=null;sfx.pick();
+  pendLv--;choices=null;
   if(pendLv>0)openLevelUp();else{state=PLAY;lvlLock=0;}
+  sfx.pick();                       /* last: whatever the audio does, the pick has happened */
   return true;
 }
 
@@ -2731,22 +2819,41 @@ var bannerCol='';   /* set per banner; empty means the default */
 function colonyArm(){colonyT=COL_MIN+Math.random()*(COL_MAX-COL_MIN);}
 function startColony(){
   colony=COL_DUR;
-  colonyAng=Math.random()*Math.PI*2;
+  colonyAng=(radarAng!==null)?radarAng:Math.random()*Math.PI*2;radarAng=null;
   banner='COLONY INCOMING';bannerT=2.4;bannerCol='#8fe9ff';   /* the wordmark blue */
   sfx.wave();
   /* a body of them, queued at once, so the surge has something to spend */
   var extra=buildQueue(curw,false),i;
   for(i=0;i<extra.length;i++)queue.push(extra[i]);
+  trimHeavies();
 }
 /* The insanity mod pushes both: as many more alive at once as it adds, and
    the gap between arrivals shorter by the same factor. */
 function stepConc(){return Math.min(ALIVE_CAP,
   Math.round((colony>0?Math.ceil(conc*COL_CONC):conc)*curseMul()));}
 function stepGap(){return (colony>0?gap*COL_GAP:gap)/curseMul();}
+/* Top up when the queue is short of aliens that can ACTUALLY come out, not
+   short of entries. The heavy kinds wait behind their on-screen caps while
+   the spawner reaches past them, so once a run is deep enough the queue
+   silted up with a hundred-odd capped heavies, never fell below the floor,
+   and was never topped up again - outside a colony nothing but heavies
+   arrived, and a newly unlocked light kind (the diver) turned up only in
+   colonies, which deal a fresh batch of their own. */
 function topUpQueue(){
-  if(queue.length>=QUEUE_FLOOR)return;
-  var more=buildQueue(curw,false),i;
+  var ready=0,i;
+  for(i=0;i<queue.length;i++)if(!spacedKind(TYPES[queue[i]]))ready++;
+  if(ready>=QUEUE_FLOOR)return;
+  var more=buildQueue(curw,false);
   for(i=0;i<more.length;i++)queue.push(more[i]);
+  trimHeavies();
+}
+/* The heavies waiting are kept to a couple of screens' worth, dropping the
+   OLDEST, so the ones queued are from the current deal - a kind unlocked a
+   minute ago is not stuck behind bulwarks dealt ten minutes before it. */
+function trimHeavies(){
+  var keep=Math.max(12,2*maxHeavies()),n=0,i;
+  for(i=queue.length-1;i>=0;i--)
+    if(spacedKind(TYPES[queue[i]])&&++n>keep)queue.splice(i,1);
 }
 /* Advancing a step mid-barrage, as against starting a run. startWave builds
    a fresh queue; this one leaves whatever is still inbound alone and only
@@ -2806,7 +2913,7 @@ function reset(){
   aliens=[];bullets=[];rocks=[];parts=[];shocks=[];
   hp=START_HP;leaked=0;kills=0;shots=0;hits=0;dodged=0;broken=0;gameT=0;runT=0;dist=0;
   alarmT=0;dnums=[];ups=[];heals=[];overReason='';lvlFlash=0;
-  gems=[];gemsSeen=0;gemsGot=0;
+  gems=[];gemsSeen=0;gemsGot=0;gemPackT=0;gemSndT=-1;
   /* gameT goes back to 0 here, so a timestamp left over from the last run
      would read as far in the future and silence the gun until it caught up */
   shotSndT=-1;lvlSndT=-1;
@@ -2817,7 +2924,7 @@ function reset(){
      read as a ship that had just died. The grace that follows a real death
      is untouched; it is granted where the death happens. */
   fireT=0;shake=0;invT=0;lvlInvT=0;respawnT=0;blockT=0;moveT=MOVE_LOCK;
-  level=1;xp=0;xpNeed=xpForLevel(1);pendLv=0;choices=null;
+  level=1;xp=0;xpFrac=0;xpNeed=xpForLevel(1);pendLv=0;choices=null;
   upFire=1;upDmg=1;upLuck=0;upCrit=0;upCritD=1.1;upXp=1;shield=false;dnums=[];ups=[];
   upCurse=0;upFrame=0;upPierce=0;wstReset();refreshLeft=REFRESH_MAX;
   itemsReset();
@@ -3009,7 +3116,7 @@ function salvPool(){
   return UPGRADES.filter(function(u){return !u.off&&u.kind!=='once'&&!modMaxed(u.id);});
 }
 function openSalvage(){
-  salvChoices=shuffle(salvPool()).slice(0,3).map(function(u){return {u:u,r:SALV_R};});
+  salvChoices=shuffle(salvPool()).slice(0,scavN()).map(function(u){return {u:u,r:SALV_R};});
   state=SALV;salvLock=LVL_LOCK;salvAnim=0;salvT=0;sfx.level();
   burst(ship.x,ship.y,18,'#c9d1db',1.6);
   /* the bot takes whatever it has least of */
@@ -3042,16 +3149,16 @@ function applySalvage(i,force){
 /* ================= fragments, shards and items =================
    Every kill pays FRAGMENTS straight into the counter under the minimap -
    nothing to fly over and collect. Enough of them fuse into a SHARD, and a
-   shard cracks open into an ITEM. The first shard takes 10 fragments and
-   each one after takes a quarter more than the last. An item's rarity rolls
-   on the same luck curve as the cards, and there is one item per rarity for
-   now, so luck decides which item you get. A second copy of an item stacks:
+   shard cracks open into an ITEM. The first shard takes 100 fragments and
+   each one after takes a tenth more than the last. An item's rarity rolls
+   on its own luck curve (SHARD_MIX), then one item of that rarity is picked
+   evenly. A second copy of an item stacks:
    its effect again, and SUPPORT INBOUND sends another pair of ships.
    All of it lasts the run and no longer. */
 var FRAG={scout:1,drone:2,brute:4,mite:1,splitter:3,bulwark:4,diver:3,
           carapace:4,knitter:3,phantom:3,colossus:8};
 var FRAG_BOSS=25,SHARD_FIRST=100,SHARD_GROW=1.10;
-var FRAG_COL='#ff5fd2',FRAG_DK='#a81f85',FRAG_HI='#ffd6f3';
+var FRAG_COL='#f2f9ff',FRAG_DK='#a9d8ff',FRAG_HI='#ffffff',FRAG_GL='#ffe066',FRAG_GLOW='#4fa3ff';
 var frags=0,fragsTot=0,shardNeed=SHARD_FIRST,shardsGot=0,shardQ=0,fragBump=0;
 var ITEMS=[
   {id:'salvtool',  name:'SALVAGING TOOL',   r:0,
@@ -3104,17 +3211,57 @@ var ITEMS=[
      rows:['.....L......','..L..M..L...','...MLMMD....','.LMMLLMMDL..','..MLLMMMD...','LMMMMMMDDDM.','..DMMMDDD...','.MDDMDDDDM..','...DDDDD.OOO','..M..D..OOWO','.....M..OOOO','.........ooo']}},
   {id:'fragmentor',name:'FRAGMENTOR',       r:1,
    txt:'EARN 15% MORE FRAGMENTS FROM EVERY KILL.',more:'EACH ONE YOU OWN: ANOTHER 15%.',
-   art:{pal:{P:'#ff5fd2',p:'#a81f85',H:'#ffd6f3',Y:'#ffe066',y:'#c9a020'},
+   art:{pal:{P:'#dff4ff',p:'#4fa3ff',H:'#ffffff',Y:'#ffe066',y:'#c9a020'},
      rows:['....H.......','...HPp...Y..','...HPp..YYY.','..HPPpp..Y..','..HPPpp.....','H.HPPpp.H...','Pp.HPp.HPp..','Pp.HPp.HPp..','HPp.p..HPPp.','HPp...HPPpp.','.p....HPPpp.','.......pp...']}},
+  {id:'bounty',    name:'BOUNTY HUNTER',     r:1,
+   txt:'EVERY WEAPON DOES 25% MORE DAMAGE TO BOSSES.',more:'EACH ONE YOU OWN: ANOTHER 25%.',
+   art:{pal:{Y:'#ffd34d',y:'#c9971a',H:'#fff4b8',K:'#7a4e08',R:'#ff4d4d'},
+     rows:['.....YY.....','....YHYy....','YYYYYHYyyyyy','.YHHY..yyyy.','..YH.RR.yy..','..YH.RR.yy..','.YHYy..yyyy.','YYYYYyYyyyyy','....YYyy....','.....Yy.....','............','............']}},
+  {id:'adren',     name:'ADRENALINE',        r:1,
+   txt:'UNDER 30% HULL, FIRE AND FLY 15% FASTER.',more:'EACH ONE YOU OWN: ANOTHER 15% OF BOTH.',
+   art:{pal:{R:'#ff4d6d',r:'#a81e3c',H:'#ffb3c2',Y:'#fff07a',y:'#e0b020'},
+     rows:['..RRR..RRR..','.RHHRRRRRRr.','RRHRRRRYRRRr','RRRRRRYYRRRr','RRRRRYYRRRrr','.RRRYYYYYRr.','..RRRRYYRr..','...RRRYRr...','....RRYr....','.....Rr.....','............','............']}},
+  {id:'scav',      name:'SCAVENGER',         r:1,
+   txt:'WRECKS OFFER 4 PARTS INSTEAD OF 3.',more:'ONE PER RUN - IT NEVER COMES UP TWICE.',max:1,
+   art:{pal:{S:'#c9d1db',s:'#6a7484',B:'#1f4a6a',b:'#2f6f9a',O:'#ff9a3a',o:'#b8601a',W:'#bfe6ff',K:'#8a5a2a'},
+     rows:['..ssssss....','.sSbbbbSs...','sSbWbObbSs..','sbbOOOOObs..','sbbOoboObs..','sbbOOOOObs..','sSbbbObbSs..','.sSbbbbSsK..','..ssssssKKK.','.......KKKK.','........KKK.','.........K..']}},
+  {id:'bossrush',  name:'BOSS RUSH',         r:1,
+   txt:'FOR 10 SECONDS AFTER YOU KILL A BOSS, XP AND FRAGMENTS COUNT DOUBLE.',more:'EACH ONE YOU OWN: 5 SECONDS LONGER.',
+   art:{pal:{W:'#e6ecf2',M:'#9aa4b2',P:'#dff4ff',p:'#4fa3ff',Y:'#ffd34d',L:'#8fe9ff'},
+     rows:['..WWWWWWWW..','...MYYYYM...','L..MYYYYM...','.L..MYYM....','L....MP.....','.....MP.....','L...MPPM....','.L.MPPPPM...','L..MPPPPM...','...MppppM...','..WWWWWWWW..','............']}},
   {id:'support',   name:'SUPPORT INBOUND',  r:2,
    txt:'TWO MINI SHIPS FLY AT YOUR SIDES WITH MINI MACHINE GUNS. THEY USE YOUR DAMAGE, FIRE RATE AND CRITS, BUT NEVER PIERCE.',
    more:'EACH ONE YOU OWN: TWO MORE SHIPS.',
    art:{pal:{S:'#c9d1db',s:'#7d8794',I:'#6fc0ff',E:'#ffb03a',e:'#ff6a1a'},
      rows:['..S.........','.SIS........','.SIS.....S..','SSISS...SIS.','SsIsS...SIS.','S.s.S..SSISS','.E.E...SsIsS','.e.e...S.s.S','........E.E.','........e.e.','............','............']}},
+  {id:'lucky',     name:'LUCKY SPLIT',       r:2,
+   txt:'EVERY ITEM SHARD HAS A 10% CHANCE TO GIVE YOU TWO ITEMS.',more:'EACH ONE YOU OWN: ANOTHER 10%.',
+   art:{pal:{P:'#dff4ff',p:'#4fa3ff',H:'#ffffff',Y:'#ffe066',y:'#c9a020'},
+     rows:['.....Y......','....YYY.....','.....Y......','.H.......H..','HPp.....HPp.','HPPp...HPPp.','HPPp...HPPp.','.HPPp.HPPp..','.HPPp.HPPp..','..HPp.HPp...','...Hp..Hp...','....p..p....']}},
+  {id:'radar',     name:'COLONY RADAR',      r:2,
+   txt:'AN ARROW SHOWS WHERE THE NEXT COLONY WILL COME FROM, 5 SECONDS BEFORE IT ARRIVES.',more:'EACH ONE YOU OWN: 3 SECONDS MORE WARNING.',
+   art:{pal:{G:'#7dff9a',g:'#2f9a55',K:'#0c2a1c',R:'#ff4d4d',S:'#c9d1db',s:'#6a7484'},
+     rows:['...ssssss...','..sKKgKKKs..','.sKgKKKKGKs.','sKKKKKKGKKKs','sKgKKKGKRKgs','sggggGGggggs','sKgKKgKKKKgs','sKKKKgKKKKKs','.sKgKgKKKgs.','..sKKgKKKs..','...ssssss...','............']}},
+  {id:'boom',      name:'EXPLOSIVE ROUNDS',  r:2,
+   txt:'EVERY BULLET HAS A 1% CHANCE TO EXPLODE, HITTING EVERYTHING AROUND IT FOR 3X ITS DAMAGE.',more:'EACH ONE YOU OWN: ANOTHER 1%.',
+   art:{pal:{T:'#e8893a',t:'#a5531c',U:'#ffd29a',Y:'#ffe066',O:'#ff8a2b',R:'#e03b3b',W:'#ffffff'},
+     rows:['........R...','.....R..O..R','......OYYO..','.....OYWWYO.','UTTTOYWWWYOR','UTTt.OYWWYO.','.tt...OYYO..','.....R..O..R','........R...','............','............','............']}},
+  {id:'shock',     name:'SHOCK PLATING',     r:2,
+   txt:'TAKING A HIT KNOCKS EVERY ALIEN NEAR YOU BACK.',more:'EACH ONE YOU OWN: THE PUSH REACHES FURTHER.',
+   art:{pal:{B:'#8fe9ff',b:'#3fa0d0',k:'#3a404b',L:'#d7dee8',M:'#9aa4b2',D:'#5e6775',Y:'#ffe066'},
+     rows:['B..........B','.b.kkkkkk.b.','..kLLLLLMk..','B.kLMMYMMk.B','.bkLMYYMMkb.','B.kLYYYYMk.B','.bkLMMYYMkb.','B.kLMMYMMk.B','..kLLMMMDk..','.b.kkkkkk.b.','B..........B','............']}},
   {id:'attract',   name:'ATTRACTION DEVICE',r:3,
    txt:'EVERY 6 SECONDS IT PULLS IN EVERY XP GEM ON THE MAP.',more:'EACH ONE YOU OWN: A SECOND SOONER (DOWN TO EVERY 2).',
    art:{pal:{R:'#ff4a4a',r:'#a81e1e',W:'#eef3f8',w:'#9fb0c4',B:'#8fe9ff',b:'#3fa0d0'},
-     rows:['..B......B..','.b.B....B.b.','..b......b..','.WWw....WWw.','.WWw....WWw.','.RRr....RRr.','.RRr....RRr.','.RRr....RRr.','.RRRr..RRRr.','..RRRRRRRr..','...rrrrrr...','............']}}];
+     rows:['..B......B..','.b.B....B.b.','..b......b..','.WWw....WWw.','.WWw....WWw.','.RRr....RRr.','.RRr....RRr.','.RRr....RRr.','.RRRr..RRRr.','..RRRRRRRr..','...rrrrrr...','............']}},
+  {id:'phoenix',   name:'PHOENIX CORE',      r:3,
+   txt:'ONCE PER RUN, WHEN YOU WOULD DIE YOU RISE AGAIN WITH HALF YOUR HULL.',more:'ONE PER RUN - IT NEVER COMES UP TWICE.',max:1,
+   art:{pal:{R:'#e03b3b',r:'#8a1a1a',O:'#ff8a2b',Y:'#ffe066',W:'#fff6c8'},
+     rows:['.....YY.....','....YWWY....','O...YWWY...O','OO..OYYO..OO','YOO.OOOO.OOY','.YOOOOOOOOY.','..YOORROOY..','...ORRRRO...','....RRRR....','...R.RR.R...','..R..rr..R..','.....r.r....']}},
+  {id:'blackhole', name:'BLACK HOLE',        r:3,
+   txt:'EVERY 20 SECONDS A BLACK HOLE OPENS IN FRONT OF YOU, PULLS IN THE ALIENS AROUND IT AND CRUSHES THEM FOR 3 SECONDS.',more:'EACH ONE YOU OWN: IT OPENS 4 SECONDS SOONER.',
+   art:{pal:{K:'#000000',P:'#c86bff',p:'#6a2fa0',B:'#4fa3ff',W:'#e8d6ff'},
+     rows:['....pPPp....','..pPPBWPPp..','.pPBpppPBPp.','.PBp....pPP.','pPp..KK..pPp','PBp.KKKK.pWP','PWp.KKKK.pBP','pPp..KK..pPp','.PPp....pBP.','.pPBpppBPPp.','..pPPWBPPp..','....pPPp....']}}];
 function itemsZero(){var o={};for(var i=0;i<ITEMS.length;i++)o[ITEMS[i].id]=0;return o;}
 var itemN=itemsZero();
 /* What an item does the moment you get it, for the ones that are a stat.
@@ -3135,8 +3282,174 @@ var ITEM_FX={
      the same as a salvaged one */
   capcell:  function(){upField=(upField>0?upField+5/FIELD_BASE:1);sh=shMax();},
   /* +10% on top of a frame, or a frame at half a fitted one's strength */
-  spikes:   function(){upFrame=(upFrame>0?upFrame+0.10:0.5);}};
-function gainItem(it){itemN[it.id]=(itemN[it.id]||0)+1;if(ITEM_FX[it.id])ITEM_FX[it.id]();}
+  spikes:   function(){upFrame=(upFrame>0?upFrame+0.10:0.5);},
+  /* the first pull happens the moment you have it, not six seconds later */
+  attract:  function(){attT=1e9;}};
+/* ---- the rares ---- */
+function bountyMul(){return 1+0.25*(itemN.bounty||0);}
+var ADREN_AT=0.30;
+function adrenOn(){return (itemN.adren||0)>0&&hp>0&&hp<hpMax()*ADREN_AT;}
+function adrenMul(){return adrenOn()?1+0.15*itemN.adren:1;}
+function scavN(){return (itemN.scav||0)>0?4:3;}
+var rushT=0;
+function rushMul(){return rushT>0?2:1;}
+function totXp(){var t=xp,l;for(l=1;l<level;l++)t+=xpForLevel(l);return t;}
+/* COLONY RADAR: the colony's heading is chosen early and shown */
+var radarAng=null;
+function radarWarn(){return (itemN.radar||0)>0?5+3*(itemN.radar-1):0;}
+/* EXPLOSIVE ROUNDS: queued during the bullet loop, set off after it */
+var booms=[],BOOM_K=3,boomN=0,boomRolls=0;
+function boomChance(){return 0.01*(itemN.boom||0);}
+/* SHOCK PLATING */
+/* not "shocks": that name is the exploding rocks' blast ring */
+var plateRings=[],PLATE_T=0.32;
+function shockR(){return 90+25*Math.max(0,(itemN.shock||0)-1);}
+function shockWave(){
+  var R=shockR(),i,a,cy,dx,dy,d,want;
+  for(i=0;i<aliens.length;i++){
+    a=aliens[i];cy=a.y+a.t.h/2;dx=a.x-ship.x;dy=cy-ship.y;d=Math.hypot(dx,dy);
+    want=R+Math.max(a.t.w,a.t.h)/2;
+    if(d>=want)continue;
+    if(d<0.5){var an=Math.random()*Math.PI*2;dx=Math.cos(an);dy=Math.sin(an);d=1;}
+    a.x=clampMap(ship.x+dx/d*want,a.t.w/2+1);
+    a.y=clampMap(ship.y+dy/d*want,a.t.h/2+1)-a.t.h/2;
+  }
+  plateRings.push({x:ship.x,y:ship.y,t:0,R:R});sfx.clang();shake=Math.max(shake,3);
+  for(i=0;i<20;i++){var b=i/20*Math.PI*2;burst(ship.x+Math.cos(b)*R*0.55,ship.y+Math.sin(b)*R*0.55,1,'#8fe9ff',1.6);}
+}
+function updatePlateRings(dt){for(var i=plateRings.length-1;i>=0;i--){plateRings[i].t+=dt;if(plateRings[i].t>PLATE_T)plateRings.splice(i,1);}}
+function drawPlateRings(){
+  var i,b,f,r,k,n,an,a0=ctx.globalAlpha;
+  for(i=0;i<plateRings.length;i++){
+    b=plateRings[i];f=b.t/PLATE_T;r=b.R*(0.25+0.75*f);
+    ctx.globalAlpha=Math.max(0,1-f*0.85);ctx.fillStyle=f<0.4?'#e8fbff':'#8fe9ff';
+    n=Math.ceil(r*2*Math.PI/2);
+    for(k=0;k<n;k++){an=k/n*Math.PI*2;
+      ctx.fillRect(Math.round(b.x+Math.cos(an)*r)-1,Math.round(b.y+Math.sin(an)*r)-1,2,2);}
+  }
+  ctx.globalAlpha=a0;
+}
+/* the arrow at the edge of the screen, pointing the way the colony will come */
+function drawRadar(){
+  if(radarAng===null||colony>0||state!==PLAY)return;
+  var cx=W/2,cy=(HUD_H+H)/2,dx=Math.cos(radarAng),dy=Math.sin(radarAng),
+      m=22,hx=W/2-m,hy=(H-HUD_H)/2-m,k=Math.min(Math.abs(dx)>1e-6?hx/Math.abs(dx):1e9,Math.abs(dy)>1e-6?hy/Math.abs(dy):1e9),
+      x=cx+dx*k,y=cy+dy*k,a0=ctx.globalAlpha,pul=0.65+0.35*Math.sin(gameT*10),i,j,
+      left=Math.max(0,Math.ceil(colonyT));
+  ctx.globalAlpha=a0*pul;
+  /* a chevron in 2px blocks, pointing out along the heading, with a dark
+     edge so it reads over anything */
+  var q,px,py,pass;
+  for(pass=0;pass<2;pass++){
+    ctx.fillStyle=pass?'#8fe9ff':'rgba(4,8,20,0.85)';
+    for(q=0;q<=8;q++)for(j=-1;j<=1;j++){
+      var along=q*1.0,side=q*1.1;
+      for(i=-1;i<=1;i+=2){
+        px=x+dx*(6-along)-dy*side*i+(-dy*j*0.0);
+        py=y+dy*(6-along)+dx*side*i;
+        var o=pass?0:1;
+        ctx.fillRect(Math.round(px-1-o),Math.round(py-1-o),2+2*o,2+2*o);
+      }
+    }
+  }
+  var lab='COLONY '+left,lw=txtW(lab),lx=Math.round(x-dx*26-lw/2),ly=Math.round(y-dy*26-3);
+  lx=Math.max(4,Math.min(W-4-lw,lx));ly=Math.max(HUD_H+2,Math.min(H-12,ly));
+  txt(lab,lx,ly,'#8fe9ff');
+  ctx.globalAlpha=a0;
+}
+/* ---- PHOENIX CORE ---- */
+var phoenixUsed=false;
+function phoenixReady(){return (itemN.phoenix||0)>0&&!phoenixUsed;}
+function phoenixRise(){
+  phoenixUsed=true;
+  hp=Math.ceil(hpMax()/2);
+  invT=Math.max(invT,3);
+  pushAliensBack();
+  var i,an;
+  for(i=0;i<36;i++){an=i/36*Math.PI*2;
+    burst(ship.x+Math.cos(an)*18,ship.y+Math.sin(an)*18,2,i%3===0?'#ffe066':(i%3===1?'#ff8a2b':'#e03b3b'),2.2);}
+  burst(ship.x,ship.y,30,'#fff6c8',2.6);
+  banner='PHOENIX CORE';bannerT=2.4;bannerCol='#ff8a2b';
+  shake=Math.max(shake,7);sfx.lifeGain();
+}
+/* ---- BLACK HOLE ---- */
+var holes=[],holeT=0,HOLE_DUR=3,HOLE_R=170,HOLE_CORE=26,HOLE_AHEAD=120,HOLE_IN=0.35;
+function holeGap(){return Math.max(8,20-4*Math.max(0,(itemN.blackhole||0)-1));}
+var holeSnd=safeAudio(function(){beep(70,0.9,0.08,'sawtooth',30);burstNoise(0.6,0.06,300,60,0,'lowpass');});
+function openHole(){
+  var x=clampMap(ship.x+Math.cos(head)*HOLE_AHEAD,30),y=clampMap(ship.y+Math.sin(head)*HOLE_AHEAD,30);
+  holes.push({x:x,y:y,t:0,spin:Math.random()*6});holeSnd();shake=Math.max(shake,3);holesN++;
+}
+var holesN=0;
+function updateHoles(dt){
+  if((itemN.blackhole||0)>0){holeT+=dt;if(holeT>=holeGap()){holeT=0;openHole();}}
+  for(var h=holes.length-1;h>=0;h--){
+    var H0=holes[h],i,a,cx,cy,dx,dy,d,pull,f;
+    H0.t+=dt;H0.spin+=dt*4;
+    if(H0.t>HOLE_DUR){holes.splice(h,1);continue;}
+    /* strongest once fully open, and easing off in the last moment */
+    f=Math.min(1,H0.t/HOLE_IN)*Math.min(1,(HOLE_DUR-H0.t)/0.25);
+    for(i=aliens.length-1;i>=0;i--){
+      a=aliens[i];cx=a.x;cy=a.y+a.t.h/2;dx=H0.x-cx;dy=H0.y-cy;d=Math.hypot(dx,dy);
+      if(d>HOLE_R)continue;
+      /* pulled in, harder the closer it is - a boss only a quarter as much */
+      pull=(110+230*(1-d/HOLE_R))*f*(a.t.boss?0.25:1)*dt;
+      if(d>1){var mv=Math.min(pull,d);a.x+=dx/d*mv;a.y+=dy/d*mv;}
+      /* crushed in the middle: most aliens in under two seconds, a boss a
+         slice at a time */
+      if(d<HOLE_CORE){
+        applyHit(a,a.max*(a.t.boss?0.04:0.6)*f*dt);a.fl=0.05;
+        if(a.hp<=0)killAlien(a,i);
+      }
+    }
+  }
+}
+function drawHoles(){
+  var h,H0,k,an,r,n,o,a0=ctx.globalAlpha,f;
+  for(h=0;h<holes.length;h++){
+    H0=holes[h];f=Math.min(1,H0.t/HOLE_IN)*Math.min(1,(HOLE_DUR-H0.t)/0.3);
+    /* how far it reaches, faintly */
+    ctx.globalAlpha=0.18*f;ctx.fillStyle='#6a2fa0';
+    n=Math.ceil(HOLE_R*2*Math.PI/4);
+    for(k=0;k<n;k++){an=k/n*Math.PI*2+H0.spin*0.2;
+      ctx.fillRect(Math.round(H0.x+Math.cos(an)*HOLE_R),Math.round(H0.y+Math.sin(an)*HOLE_R),1,1);}
+    /* matter spiralling in */
+    for(k=0;k<26;k++){
+      o=(k*0.137+H0.t*0.9)%1;r=HOLE_CORE+(HOLE_R*0.75-HOLE_CORE)*(1-o);
+      an=k*2.4+H0.spin+o*5;
+      ctx.globalAlpha=f*(0.35+0.65*o);ctx.fillStyle=k%3===0?'#4fa3ff':(k%3===1?'#c86bff':'#e8d6ff');
+      ctx.fillRect(Math.round(H0.x+Math.cos(an)*r)-1,Math.round(H0.y+Math.sin(an)*r)-1,2,2);
+    }
+    /* the ring, then the dark */
+    var R=Math.round(HOLE_CORE*0.75*f);
+    ctx.globalAlpha=f;ctx.fillStyle='#c86bff';
+    n=Math.ceil((R+3)*2*Math.PI/1.5);
+    for(k=0;k<n;k++){an=k/n*Math.PI*2+H0.spin;
+      ctx.fillRect(Math.round(H0.x+Math.cos(an)*(R+2))-1,Math.round(H0.y+Math.sin(an)*(R+2))-1,2,2);}
+    ctx.fillStyle='#000000';
+    for(k=-R;k<=R;k++){var w=Math.round(Math.sqrt(Math.max(0,R*R-k*k)));ctx.fillRect(Math.round(H0.x)-w,Math.round(H0.y)+k,2*w+1,1);}
+  }
+  ctx.globalAlpha=a0;
+}
+function bossRushStart(){if((itemN.bossrush||0)>0)rushT=10+5*(itemN.bossrush-1);}
+/* an item with a max can never be held past it, and is not dealt once it is */
+function itemMaxed(it){return !!(it.max&&(itemN[it.id]||0)>=it.max);}
+/* ---- BANISH ----
+   Some items stop doing anything after enough copies - a fifth ATTRACTION
+   DEVICE pulls the map in no faster than the fourth - and every one of them
+   is a shard that could have been something useful. BANISH, under the item
+   as it is revealed, takes it out of the run's pool for good: it never comes
+   up again this run, and the shards go to everything else in its rarity.
+   You keep the copies you already have. Three per run, and it asks first,
+   because it cannot be undone. */
+var BANISH_MAX=3,banished={},banishLeft=BANISH_MAX,banishAsk=false;
+function itemBanished(it){return !!banished[it.id];}
+/* out of the pool: at its limit, or banished */
+function itemOut(it){return itemMaxed(it)||itemBanished(it);}
+/* the item on the card can be banished: there are banishes left, and it
+   could actually come up again */
+function canBanish(){return !!shardItem&&banishLeft>0&&!itemOut(shardItem)&&!autoPlay;}
+function gainItem(it){if(itemMaxed(it))return false;itemN[it.id]=(itemN[it.id]||0)+1;if(ITEM_FX[it.id])ITEM_FX[it.id]();}
 function itemsOwned(){return ITEMS.filter(function(it){return itemN[it.id]>0;});}
 function itemById(id){for(var i=0;i<ITEMS.length;i++)if(ITEMS[i].id===id)return ITEMS[i];return null;}
 function salvRate(){return 1+0.10*itemN.salvtool;}
@@ -3144,13 +3457,14 @@ function fragMult(){return 1+0.15*itemN.fragmentor;}
 function attractGap(){return Math.max(2,6-(itemN.attract-1));}
 function itemsReset(){
   frags=0;fragsTot=0;shardNeed=SHARD_FIRST;shardsGot=0;shardQ=0;fragBump=0;
-  itemN=itemsZero();
+  itemN=itemsZero();rushT=0;shardBonus=false;shardLucky=false;radarAng=null;booms=[];plateRings=[];phoenixUsed=false;holes=[];holeT=0;
   escorts=[];attT=0;attRings=[];shardItem=null;
+  banished={};banishLeft=BANISH_MAX;banishAsk=false;
 }
 /* paid on the kill. Kept as a fraction so the FRAGMENTOR's 15% is never
    rounded away on a one-fragment scout; the counter shows whole ones. */
 function gainFrags(t){
-  var v=(t.boss?FRAG_BOSS:(FRAG[t.key]||1))*fragMult();
+  var v=(t.boss?FRAG_BOSS:(FRAG[t.key]||1))*fragMult()*rushMul();
   frags+=v;fragsTot+=v;fragBump=0.18;
   while(frags>=shardNeed){
     frags-=shardNeed;shardQ++;
@@ -3162,21 +3476,29 @@ function gainFrags(t){
    The fragments leave the counter and stream to the middle of the screen,
    spiral in and fuse into a shard, which glows, flashes and cracks open on
    the item. It waits for a tap - the run is frozen behind it. */
-var SHARD=13,shardT=0,shardItem=null,shardR=0,SHARD_READY=1.9,shardForce=-1,shardForceId=null;
+var SHARD=13,shardT=0,shardItem=null,shardR=0,SHARD_READY=1.9,shardForce=-1,shardForceId=null,
+    shardBonus=false,shardLucky=false;
 function openShard(){
-  shardQ--;shardsGot++;
+  shardQ--;
+  /* a second item from the same shard is not another shard */
+  shardLucky=shardBonus;shardBonus=false;
+  if(!shardLucky)shardsGot++;
   shardR=shardForce>=0?shardForce:rollRarity(SHARD_MIX);shardForce=-1;
-  var pool=ITEMS.filter(function(it){return it.r===shardR;});
+  var pool=ITEMS.filter(function(it){return it.r===shardR&&!itemOut(it);});
+  /* every item of that rarity at its limit or banished: the next rarity down */
+  while(!pool.length&&shardR>0){shardR--;pool=ITEMS.filter(function(it){return it.r===shardR&&!itemOut(it);});}
   shardItem=shardForceId?itemById(shardForceId):pool[Math.floor(Math.random()*pool.length)];
   if(shardForceId)shardR=shardItem.r;
   shardForceId=null;
   gainItem(shardItem);
-  state=SHARD;shardT=0;sfx.level();
+  if(!shardLucky&&(itemN.lucky||0)>0&&Math.random()<0.10*itemN.lucky){shardQ++;shardBonus=true;}
+  /* the bonus one skips the fragments flying in - there were none spent on it */
+  state=SHARD;shardT=shardLucky?0.9:0;sfx.level();
   if(stick)stick.on=false;
 }
 function closeShard(){
   if(state!==SHARD)return;
-  shardItem=null;
+  shardItem=null;banishAsk=false;
   invT=Math.max(invT,LVL_INVULN);lvlInvT=LVL_INVULN;
   state=PLAY;sfx.pick();
   if(shardQ>0)return;                  /* the next one opens on the next frame */
@@ -3200,6 +3522,18 @@ function drawFrag(x,y,s,a){
   ctx.fillRect(Math.round(x-2*k),Math.round(y-k),2*k,2*k);
   ctx.fillStyle=FRAG_HI;
   ctx.fillRect(Math.round(x-k),Math.round(y-2*k),k,2*k);
+  /* the shine: a yellow glint on the tip that twinkles, and at the bigger
+     sizes a soft blue glow round the outside */
+  var tw=0.55+0.45*Math.sin(gameT*5+x*0.37),ga=ctx.globalAlpha;
+  ctx.globalAlpha=ga*tw;ctx.fillStyle=FRAG_GL;
+  ctx.fillRect(Math.round(x-k),Math.round(y-3*k),Math.max(1,k>>1)+(k>=2?1:0),Math.max(1,k>>1)+(k>=2?1:0));
+  if(k>=2){
+    ctx.globalAlpha=ga*0.5*(0.7+0.3*tw);ctx.fillStyle=FRAG_GLOW;
+    ctx.fillRect(Math.round(x-3*k),Math.round(y-k),k,2*k);
+    ctx.fillRect(Math.round(x+2*k),Math.round(y-k),k,2*k);
+    ctx.fillRect(Math.round(x-k),Math.round(y-4*k),2*k,k);
+    ctx.fillRect(Math.round(x-k),Math.round(y+3*k),2*k,k);
+  }
   ctx.globalAlpha=1;
 }
 /* under the minimap, beside the gear: the crystal, then how many you have
@@ -3210,8 +3544,8 @@ function drawFragHud(){
       b=fragBump>0?1:0,f=Math.min(1,frags/shardNeed);
   drawFrag(tx-10,cy,2+b);
   txt(t,tx,cy-4,b?'#ffffff':FRAG_HI);
-  ctx.fillStyle='#2a1631';ctx.fillRect(tx,cy+5,tw,2);
-  ctx.fillStyle=FRAG_COL;ctx.fillRect(tx,cy+5,Math.round(tw*f),2);
+  ctx.fillStyle='#14233a';ctx.fillRect(tx,cy+5,tw,2);
+  ctx.fillStyle=FRAG_GLOW;ctx.fillRect(tx,cy+5,Math.round(tw*f),2);
 }
 function shardCol(){return RARITY[shardR].col;}
 function easeOut(k){k=Math.max(0,Math.min(1,k));return 1-Math.pow(1-k,3);}
@@ -3219,8 +3553,8 @@ function drawShard(){
   var T=shardT,cx=W/2,cy=Math.round(H/2)-40,src=fragIconAt(),i,k,a,px,py,mx,my,
       N=12,col=shardCol();
   ctx.fillStyle='rgba(3,4,10,'+Math.min(0.78,T*2.2)+')';ctx.fillRect(0,0,W,H);
-  /* 1: the fragments stream in from the counter */
-  if(T<1.0){
+  /* 1: the fragments stream in from the counter (not for a LUCKY SPLIT second) */
+  if(T<1.0&&!shardLucky){
     for(i=0;i<N;i++){
       k=easeOut((T-i*0.035)/0.55);if(k<=0)continue;
       a=(i/N)*Math.PI*2+T*5;
@@ -3239,7 +3573,7 @@ function drawShard(){
         s=Math.max(2,Math.round(2+4*g)),cracked=T>=1.2;
     if(!cracked){
       for(i=0;i<28;i++){a=i/28*Math.PI*2;
-        ctx.globalAlpha=0.25+0.35*pulse;ctx.fillStyle=FRAG_HI;
+        ctx.globalAlpha=0.25+0.35*pulse;ctx.fillStyle=i%2?FRAG_GL:FRAG_GLOW;
         ctx.fillRect(Math.round(cx+Math.cos(a)*(22+8*g)),Math.round(cy+Math.sin(a)*(22+8*g)),1,1);}
       ctx.globalAlpha=1;
       drawFrag(cx,cy,s,g);
@@ -3258,21 +3592,87 @@ function drawShard(){
   if(T>=1.25)drawShardCard(Math.min(1,(T-1.25)/0.3));
   /* pulses rather than blinks, so it is never simply not there */
   if(T>=SHARD_READY){
+    drawBanishBtn();
     ctx.globalAlpha=0.55+0.45*Math.sin((T-SHARD_READY)*5);
-    txt(hasMouse()?'CLICK OR PRESS ANY KEY':'TAP TO CONTINUE',W/2,H-30,'#9fb4cf',true);
+    txt(hasMouse()?(canBanish()?'CLICK OR PRESS ANY KEY  -  B TO BANISH':'CLICK OR PRESS ANY KEY'):'TAP TO CONTINUE',W/2,H-30,'#9fb4cf',true);
     ctx.globalAlpha=1;
+    drawBanishAsk();
   }
+}
+/* The BANISH button sits under the card, the confirm over everything. */
+function banishRect(){var c=shardCardRect(),w=150;
+  return {x:Math.round((W-w)/2),y:c.y+c.h+8,w:w,h:20};}
+function banishCard(){var w=Math.min(W-60,290),h=100;
+  return {x:Math.round((W-w)/2),y:Math.round(H/2)-50,w:w,h:h};}
+function banishYes(){var c=banishCard(),bw=Math.round((c.w-34)/2);
+  return {x:c.x+12,y:c.y+c.h-32,w:bw,h:22};}
+function banishNo(){var c=banishCard(),y=banishYes();
+  return {x:y.x+y.w+10,y:y.y,w:c.w-24-y.w-10,h:22};}
+function askBanish(){if(!canBanish())return false;banishAsk=true;sfx.open();return true;}
+function doBanish(){
+  if(!canBanish()){banishAsk=false;return;}
+  banished[shardItem.id]=true;banishLeft--;banishAsk=false;
+  sfx.back();shake=3;
+}
+/* what is under the card: the button, a note that it is gone, or nothing */
+function drawBanishBtn(){
+  var it=shardItem;if(!it||autoPlay)return;
+  var r=banishRect(),cx=W/2,a=Math.min(1,(shardT-SHARD_READY+0.3)/0.3);
+  if(a<=0)return;
+  ctx.globalAlpha=a;
+  if(itemBanished(it))txt('BANISHED - IT WILL NOT COME UP AGAIN THIS RUN',cx,r.y+6,'#ff9a9a',true);
+  else if(canBanish()){
+    panel(r,'#a83232','#140a0e');
+    txt('BANISH  -  '+banishLeft+' LEFT',cx,r.y+Math.round((r.h-FH)/2),'#ff9a9a',true);
+  }else if(banishLeft<=0&&!itemOut(it))txt('NO BANISHES LEFT THIS RUN',cx,r.y+6,'#55708f',true);
+  ctx.globalAlpha=1;
+}
+function drawBanishAsk(){
+  if(!banishAsk||!shardItem)return;
+  ctx.fillStyle='rgba(3,5,12,0.84)';ctx.fillRect(0,0,W,H);
+  var c=banishCard(),cx=W/2,left=banishLeft-1;
+  panel(c,'#e03b3b');
+  txt('BANISH '+shardItem.name+'?',cx,c.y+10,'#ff9a9a',true);
+  txt('IT WILL NOT COME UP AGAIN THIS RUN.',cx,c.y+26,'#c9d6e8',true);
+  txt('YOU KEEP THE ONES YOU ALREADY HAVE.',cx,c.y+37,'#55708f',true);
+  txt(left+(left===1?' BANISH':' BANISHES')+' LEFT AFTER THIS',cx,c.y+50,'#ffe066',true);
+  var y=banishYes(),n=banishNo();
+  panel(y,'#e03b3b');
+  txt('BANISH',y.x+Math.round(y.w/2),y.y+Math.round((y.h-FH)/2),'#ff9a9a',true);
+  panel(n,'#4fc01f');
+  txt('CANCEL',n.x+Math.round(n.w/2),n.y+Math.round((n.h-FH)/2),'#b9ffa8',true);
+}
+/* a tap or key on the reveal, with banishing in the way of continuing */
+function shardTap(mx,my){
+  if(shardT<SHARD_READY)return;
+  if(banishAsk){
+    if(inRect(banishYes(),mx,my)){pressed(banishYes());doBanish();}
+    else if(inRect(banishNo(),mx,my)){pressed(banishNo());banishAsk=false;sfx.back();}
+    return;                             /* nothing else does anything while it asks */
+  }
+  if(canBanish()&&inRect(banishRect(),mx,my)){pressed(banishRect());askBanish();return;}
+  closeShard();
+}
+function shardKey(k){
+  if(shardT<SHARD_READY)return;
+  if(banishAsk){
+    if(k==='enter'||k==='y')doBanish();
+    else if(k==='escape'||k==='n'){banishAsk=false;sfx.back();}
+    return;
+  }
+  if(k==='b'){if(askBanish())return;}
+  closeShard();
 }
 /* Sized to what it says, and placed so the icon sits exactly where the shard
    formed: the shard cracks open and the item is what was inside it. */
 function shardCardRect(){var w=Math.min(W-80,320),n=shardItem?wrapPlain(shardItem.txt,w-28).length:1;
-  return {x:Math.round((W-w)/2),y:Math.round(H/2)-40-36,w:w,h:102+n*10+22};}
+  return {x:Math.round((W-w)/2),y:Math.round(H/2)-40-36,w:w,h:102+n*10+6};}
 /* Centred, like something being presented: the icon big at the top, what
-   kind of item it is in its rarity's colour, the name large, what it does,
-   and whether it is new or another of one you already hold. */
+   kind of item it is in its rarity's colour, the name large, and what it
+   does. */
 function drawShardCard(k){
   var it=shardItem;if(!it)return;
-  var c=shardCardRect(),col=shardCol(),y,ls,j,n=itemN[it.id],cx=c.x+c.w/2,
+  var c=shardCardRect(),col=shardCol(),y,ls,j,cx=c.x+c.w/2,
       sc=1+0.25*(1-easeOut(k));
   ctx.save();
   ctx.globalAlpha=k;
@@ -3282,12 +3682,11 @@ function drawShardCard(k){
   ctx.fillStyle='#070a12';ctx.fillRect(Math.round(cx-24),c.y+12,48,48);
   drawItemIcon(it,Math.round(cx-18),c.y+18,3);
   txt(RARITY[shardR].k+' ITEM',cx,c.y+68,col,true);
+  if(shardLucky)txt('LUCKY SPLIT - A SECOND ITEM FROM THE SAME SHARD',cx,c.y-14,'#ffe066',true);
   txtBig(it.name,cx,c.y+80,'#ffffff',2);
   ls=wrapPlain(it.txt,c.w-28);
   y=c.y+102;
   for(j=0;j<ls.length;j++){txt(ls[j],cx,y,'#c9d6e8',true);y+=10;}
-  txt(n>1?('YOU HAVE '+n+' - '+it.more):'NEW - YOURS FOR THE REST OF THE RUN.',
-      cx,c.y+c.h-16,n>1?'#ffd34d':'#55708f',true);
   ctx.restore();
 }
 /* a one-colour icon at any whole scale */
@@ -3323,7 +3722,7 @@ function escSprite(){
 }
 function updateEscorts(dt){
   var n=2*itemN.support,i,e,hd=headDrawn(),fx=Math.cos(hd),fy=Math.sin(hd),rx=-fy,ry=fx,
-      tx,ty,k=Math.min(1,dt*14),tg=null,gap=1/(FIRE_RATE*upFire);
+      tx,ty,k=Math.min(1,dt*14),tg=null,gap=1/(FIRE_RATE*upFire*adrenMul());
   while(escorts.length<n){
     i=escorts.length;
     escorts.push({side:i%2?1:-1,rank:Math.floor(i/2),x:ship.x,y:ship.y,t:Math.random()*gap,ang:hd});
@@ -3399,8 +3798,11 @@ function drawItemsPane(){
       loFrame(r,'#3f6490','rgba(10,15,28,0.92)');
       txt('+'+(own.length-slots+1),r.x+r.w/2,r.y+6,'#9fb4cf',true);continue;}
     n=itemN[it.id];col=RARITY[it.r].col;
-    loFrame(r,col,'rgba(10,15,28,0.92)');
+    var spent=(it.id==='phoenix'&&phoenixUsed),ia=ctx.globalAlpha;
+    loFrame(r,spent?'#3a4456':col,'rgba(10,15,28,0.92)');
+    if(spent)ctx.globalAlpha=ia*0.3;
     drawItemIcon(it,r.x+Math.round((r.w-ITEM_PX)/2),r.y+Math.round((r.h-ITEM_PX)/2),1);
+    ctx.globalAlpha=ia;
     if(n>1){cs=String(n);ctx.fillStyle='rgba(7,10,18,0.9)';
       ctx.fillRect(r.x+r.w-3-txtW(cs),r.y+r.h-9,txtW(cs)+2,8);
       txt(cs,r.x+r.w-2-txtW(cs),r.y+r.h-8,'#ffffff');}
@@ -4307,6 +4709,7 @@ function clearanceAt(px,half,cy){
    it reported a carapace taking full damage from a bare shot while the game
    itself blunted it correctly. */
 function applyHit(a,dv){
+  if(a.t.boss)dv*=bountyMul();
   if(a.t.dr)dv=Math.max(DMG_MIN,dv-a.t.dr);   /* a flat amount shrugged off */
   if(a.drp)dv=Math.max(DMG_MIN,dv*(1-a.drp)); /* ARMOURED affix */
   a.quiet=0;
@@ -4377,7 +4780,10 @@ function addDmgNum(cx,cy,v,crit,halfW){
 function drawGems(){
   var i,g,gx,gy,bob,c;
   for(i=0;i<gems.length;i++){
-    g=gems[i];gx=Math.round(g.x);gy=Math.round(g.y);
+    g=gems[i];
+    /* they are kept forever now, so only the ones on screen are drawn */
+    if(Math.abs(g.x-cam.x)>W/2+4||Math.abs(g.y-cam.y)>H/2+4)continue;
+    gx=Math.round(g.x);gy=Math.round(g.y);
     bob=Math.sin(g.t*4)>0?0:1;
     c=g.v>=40?'#ff9ddb':(g.v>=18?'#ffd34d':(g.v>=8?'#c86bff':C_XP));
     ctx.fillStyle=c;
@@ -4527,6 +4933,7 @@ if(!codeOk(playerId)){
   try{localStorage.setItem('vr_pid',playerId);}catch(e){}
 }
 try{playerName=localStorage.getItem('vr_name')||'';}catch(e){}
+refreshMyH();
 
 /* No underscore: the pixel font has no glyph for it, so a name using one
    drew as a blank gap on the board. The server stays permissive for older
@@ -4534,9 +4941,7 @@ try{playerName=localStorage.getItem('vr_name')||'';}catch(e){}
 function cleanName(v){
   return String(v||'').toUpperCase().replace(/[^A-Z0-9 .-]/g,'').trim().slice(0,14);
 }
-/* Taking on an id from another device. The code is accepted even when the
-   board has no row for it yet - a player may be recovering before they ever
-   finished a run - but the name and hull are pulled back when it does. */
+/* Puts on a hull by name, if this player is allowed it. */
 function adoptShip(k){
   for(var i=0;i<SHIP_THEMES.length;i++)
     if(SHIP_THEMES[i].k===k&&shipUnlocked(i)){
@@ -4549,41 +4954,119 @@ function adoptShip(k){
 function applyCode(code){
   playerId=code;
   try{localStorage.setItem('vr_pid',code);}catch(e){}
+  /* switching to a code that does not unlock the hull you are flying puts
+     you back in the default one */
+  if(!shipUnlocked(shipTheme))setShipTheme(1);
+  /* The run held for the board belonged to the id we just left. Kept, it was
+     drawn as a second copy of your row the moment the id changed - the
+     "her name is on the board twice" report. */
+  myRow=null;lbReconciled=false;
+  refreshMyH();
 }
-function recoverFound(rows,code){
-  for(var i=0;i<rows.length;i++)if(rows[i].id===code){
-    if(rows[i].name){playerName=rows[i].name;
-      try{localStorage.setItem('vr_name',playerName);}catch(e){}}
-    adoptShip(rows[i].ship);
-    return rows[i];
-  }
-  return null;
+/* The personal hull a code unlocks, if it unlocks one. */
+function ownHull(){
+  for(var i=0;i<SHIP_THEMES.length;i++)if(SHIP_THEMES[i].only&&shipUnlocked(i))return i;
+  return -1;
 }
+function hullForCode(code){
+  var h=idHash(code);
+  for(var i=0;i<SHIP_THEMES.length;i++)if(SHIP_THEMES[i].only===h)return i;
+  return -1;
+}
+/* What the recovery card shows: a first line, an optional second, and whether
+   the code went through. codeDone swaps RECOVER for a single DONE. */
+var codeMsg2='',codeGood=false,codeDone=false;
+function codeSay(a,b,good){codeMsg=a;codeMsg2=b||'';codeGood=!!good;}
+/* A code is either accepted or it is not. It used to be taken on the spot,
+   whatever it was, and the card then said NO RUNNER WITH THAT CODE YET -
+   which read as a failure when it was a success, and a typo was quietly
+   adopted as your identity. Now the board is asked first, and only a code it
+   knows - a player who has registered, has runs here, or has runs in the old
+   game - is taken on. A code that unlocks a personal hull is always good. */
 function lbRecover(code){
-  applyCode(code);
-  if(!canFetch()){codeBusy=false;codeMsg='SAVED - NO CONNECTION TO CHECK';return;}
-  codeBusy=true;codeMsg='CHECKING...';
+  if(code===playerId){codeBusy=false;codeSay("THAT'S ALREADY YOUR CODE");return;}
+  var own=hullForCode(code);
+  if(!canFetch()){
+    codeBusy=false;
+    if(own>=0)adoptCode(code,null);else codeSay('NO CONNECTION - TRY AGAIN');
+    return;
+  }
+  codeBusy=true;codeSay('CHECKING...');
   var done=false,t=null;
   function finish(d){
     if(done)return;
     done=true;codeBusy=false;
     if(t!==null&&typeof clearTimeout==='function')clearTimeout(t);
-    if(d&&d.ok&&d.rows){
-      LB.rows=d.rows;LB.mode='live';
-      var row=recoverFound(d.rows,code);
-      if(row){codeMsg='WELCOME BACK '+row.name;askName=false;
-        if(nameIn){nameIn.blur();nameIn.style.display='none';}}
-      else codeMsg='NO RUNNER WITH THAT CODE YET';
-    } else codeMsg='COULD NOT REACH THE BOARD';
+    if(d&&d.ok&&typeof d.exists==='boolean'){
+      if(d.exists||own>=0)adoptCode(code,d);
+      else{codeSay("THAT CODE DOESN'T EXIST");sfx.back();}
+    }else if(own>=0)adoptCode(code,null);
+    else codeSay('COULD NOT CHECK - TRY AGAIN');
   }
   try{
-    if(typeof setTimeout==='function')t=setTimeout(function(){finish(null);},8000);
-    fetch('/api/scores?v='+BOARD_ERA,{method:'GET'})
+    if(typeof setTimeout==='function')t=setTimeout(function(){finish(null);},9000);
+    fetch('/api/scores',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({check:code})})
       .then(function(r){return r.json();})
       .then(finish)
       .catch(function(){finish(null);});
   }catch(e){finish(null);}
 }
+/* Taking the code on. The runs this device had under its old id go with it -
+   the board moves that row onto the code and drops the old one - so
+   recovering never leaves two rows with the same name. */
+function adoptCode(code,d){
+  var from=playerId;
+  applyCode(code);
+  if(d&&d.name){playerName=cleanName(d.name)||playerName;
+    try{localStorage.setItem('vr_name',playerName);}catch(e){}}
+  /* A personal hull wins over whatever the board last saw you fly. */
+  var own=ownHull();
+  if(own>=0)setShipTheme(own);else if(d&&d.ship)adoptShip(d.ship);
+  codeDone=true;
+  if(nameIn){nameIn.blur();nameIn.style.display='none';}
+  codeSay(own>=0?'ACCEPTED - '+SHIP_THEMES[own].k+' HULL UNLOCKED':'CODE ACCEPTED',
+          (d&&d.name&&playerName)?'WELCOME BACK '+playerName:'',true);
+  sfx.open();
+  if(!canFetch())return;
+  try{
+    fetch('/api/scores',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({merge:1,id:code,from:from,v:BOARD_ERA})})
+      .then(function(r){return r.json();})
+      .then(function(d2){if(d2&&d2.ok&&d2.rows&&viewingCurrent())lbApply(d2);lbRegister();})
+      .catch(function(){lbRegister();});
+  }catch(e){}
+}
+/* Every id tells the board it exists, so a code is good from the moment its
+   player has one - not only once they have finished a run. Once a load, and
+   again whenever the name or the id changes. */
+function lbRegister(){
+  if(!canFetch()||!playerId)return;
+  try{
+    fetch('/api/scores',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({register:1,id:playerId,name:playerName||'',
+                           ship:SHIP_THEMES[shipTheme].k})})
+      .then(function(r){return r.json();}).catch(function(){});
+  }catch(e){}
+}
+/* Your own row. The board no longer publishes ids - an id is a recovery code,
+   so a public list of them let anyone post as anyone - it carries the first
+   16 hex characters of the id's SHA-256 instead, and this is ours. */
+var myH='';
+function refreshMyH(){
+  myH='';
+  var id=playerId;
+  try{
+    if(typeof crypto==='undefined'||!crypto.subtle||typeof TextEncoder==='undefined')return;
+    crypto.subtle.digest('SHA-256',new TextEncoder().encode(id)).then(function(buf){
+      if(id!==playerId)return;
+      var a=new Uint8Array(buf),o='',i;
+      for(i=0;i<8;i++)o+=(a[i]<16?'0':'')+a[i].toString(16);
+      myH=o;
+    }).catch(function(){});
+  }catch(e){}
+}
+function isMine(r){return !!r&&((!!r.id&&r.id===playerId)||(!!r.h&&!!myH&&r.h===myH));}
 /* The board's era, deliberately NOT the version string. Cosmetic releases
    and bug fixes keep their scores; a release that changes what the game asks
    of a player starts a fresh table, and the old one stays readable beside it.
@@ -4677,9 +5160,10 @@ function lbOrder(a,b){return ((b.kills||0)-(a.kills||0))||((b.time||0)-(a.time||
    after a run until something happened to reload it. */
 var myRow=null;
 function lbMergeMine(rows){
+  if(myRow&&myRow.id!==playerId)myRow=null;
   if(!myRow||!rows||!viewingCurrent())return rows;
   var i,at=-1;
-  for(i=0;i<rows.length;i++)if(rows[i].id===playerId){at=i;break;}
+  for(i=0;i<rows.length;i++)if(isMine(rows[i])){at=i;break;}
   if(at<0)rows.push(myRow);
   else if(runBeats(myRow.kills||0,myRow.time||0,rows[at]))rows[at]=myRow;
   rows.sort(lbOrder);
@@ -4791,7 +5275,7 @@ function lbReconcile(){
      has no era and is judged by the rule below instead. */
   if(b.era&&b.era!==BOARD_ERA)return;
   var mine=null,i;
-  for(i=0;i<LB.rows.length;i++)if(LB.rows[i].id===playerId){mine=LB.rows[i];break;}
+  for(i=0;i<LB.rows.length;i++)if(isMine(LB.rows[i])){mine=LB.rows[i];break;}
   /* Only ever CORRECT a row we already hold on this board. Pushing a local
      best onto a board we have no row on would drag prepatch runs into the
      current era, which is the one thing the era split exists to prevent. */
@@ -4809,7 +5293,7 @@ function lbReconcile(){
   }catch(e){}
 }
 function lbRank(){
-  for(var i=0;i<LB.rows.length;i++)if(LB.rows[i].id===playerId)return i+1;
+  for(var i=0;i<LB.rows.length;i++)if(isMine(LB.rows[i]))return i+1;
   return 0;
 }
 function shipColour(k){
@@ -4942,8 +5426,9 @@ function nameBtnTop(){var c=nameCard();return c.y+(cardTall()?86:68);}
 function nameLaterRect(){var c=nameCard();
   return {x:c.x+14,y:nameBtnTop(),w:Math.round((c.w-38)/2),h:24};}
 function nameOkRect(){var c=nameCard(),l=nameLaterRect();
-  /* Showing your own code needs one button, not a choice, so it spans. */
-  if(promptMode==='show')return {x:c.x+14,y:nameBtnTop(),w:c.w-28,h:24};
+  /* Showing your own code needs one button, not a choice, so it spans - and
+     so does the DONE on a code that has just been accepted. */
+  if(promptMode==='show'||(promptMode==='code'&&codeDone))return {x:c.x+14,y:nameBtnTop(),w:c.w-28,h:24};
   return {x:l.x+l.w+10,y:l.y,w:c.w-28-l.w-10,h:24};}
 
 /* one row of the board, shared by the menu and the full screen.
@@ -5014,7 +5499,7 @@ function drawBoardBlock(){
     txt(LB.busy?'':'BE THE FIRST',p.x+Math.round(p.w/2),p.y+Math.round(p.h/2)+2,'#2e3f58',true);
   }else{
     for(var i=0;i<Math.min(lbRows(),LB.rows.length);i++)
-      drawLbRow(lbRowRect(i),LB.rows[i],i+1,LB.rows[i].id===playerId);
+      drawLbRow(lbRowRect(i),LB.rows[i],i+1,isMine(LB.rows[i]));
   }
   /* Two lines, not one. The box is 196 wide and these read 203 and 227px on
      one line, so the long two spilled out over the box's own edges - the
@@ -5144,14 +5629,16 @@ if(nameIn){
       nameDraft=cleanCode(nameIn.value);
       var pretty=codeFmt(nameDraft);
       if(nameIn.value!==pretty)nameIn.value=pretty;
-      if(codeMsg&&!codeBusy)codeMsg='';
+      if(codeMsg&&!codeBusy)codeSay('');
       return;
     }
     nameDraft=cleanName(nameIn.value);
     if(nameIn.value!==nameDraft)nameIn.value=nameDraft;
   });
   nameIn.addEventListener('keydown',function(e){
-    if(e.key==='Enter'){e.preventDefault();if(promptReady())closeNamePrompt(true);}
+    /* stopPropagation: the same Enter must not reach the window handler and
+       close the card that this keypress just turned into an ACCEPTED one */
+    if(e.key==='Enter'){e.preventDefault();e.stopPropagation();if(promptReady())closeNamePrompt(true);}
     else if(e.key==='Escape'){e.preventDefault();closeNamePrompt(false);}
   });
 }
@@ -5215,6 +5702,20 @@ function drawNameCard(){
   txt(promptSub(),W/2,c.y+22,'#3f6490',true);
   var f=nameFieldRect(),ty=f.y+Math.round((f.h-FH)/2);
 
+  if(promptMode==='code'&&codeDone){
+    /* Accepted: the code in the field, what it brought back, and DONE. */
+    ctx.fillStyle='#070b16';ctx.fillRect(f.x,f.y,f.w,f.h);
+    ctx.fillStyle='#2f6b2a';
+    ctx.fillRect(f.x,f.y,f.w,1);ctx.fillRect(f.x,f.y+f.h-1,f.w,1);
+    ctx.fillRect(f.x,f.y,1,f.h);ctx.fillRect(f.x+f.w-1,f.y,1,f.h);
+    txt(codeFmt(playerId),W/2,ty,'#ffffff',true);
+    txt(codeMsg,W/2,f.y+f.h+6,'#7dff8a',true);
+    if(codeMsg2)txt(codeMsg2,W/2,f.y+f.h+17,'#ffe066',true);
+    var ok2=nameOkRect();
+    panel(ok2,'#4fc01f');
+    txt('DONE',ok2.x+Math.round(ok2.w/2),ok2.y+Math.round((ok2.h-FH)/2),'#b9ffa8',true);
+    return;
+  }
   if(promptMode==='show'){
     /* Nothing to type: the code is just read off the card. */
     ctx.fillStyle='#070b16';ctx.fillRect(f.x,f.y,f.w,f.h);
@@ -5244,7 +5745,7 @@ function drawNameCard(){
     ctx.fillRect(f.x+7+txtW(shown)+(shown?1:0),ty-1,1,FH+2);
   }
   if((promptMode==='code'||promptMode==='dev')&&codeMsg)
-    txt(codeMsg,W/2,f.y+f.h+6,codeBusy?'#3f6490':'#ffe066',true);
+    txt(codeMsg,W/2,f.y+f.h+6,codeBusy?'#3f6490':(promptMode==='code'?'#ff9a9a':'#ffe066'),true);
   var ok=nameOkRect(),later=nameLaterRect(),can=promptReady();
   panel(later,'#3f6490');
   txt((promptMode==='code'||promptMode==='dev'||nameEdit)?'CANCEL':'LATER',later.x+Math.round(later.w/2),
@@ -5261,7 +5762,7 @@ function openNamePrompt(edit){
     try{nameIn.focus({preventScroll:true});}catch(e){try{nameIn.focus();}catch(e2){}}}
 }
 function openCodePrompt(){
-  promptMode='code';codeMsg='';codeBusy=false;
+  promptMode='code';codeSay('');codeBusy=false;codeDone=false;
   askName=true;nameEdit=true;nameDraft='';
   /* 32 raw characters plus the dashes the field shows them in. */
   if(nameIn){nameIn.value='';nameIn.setAttribute('maxlength','40');
@@ -5291,10 +5792,10 @@ function closeNamePrompt(save){
   }
   if(save&&promptMode==='name'){
     var n=cleanName(nameDraft);
-    if(n){playerName=n;try{localStorage.setItem('vr_name',n);}catch(e){}}
+    if(n){playerName=n;try{localStorage.setItem('vr_name',n);}catch(e){}lbRegister();}
   }
   var wasDev=(promptMode==='dev');
-  askName=false;promptMode='name';codeMsg='';codeBusy=false;
+  askName=false;promptMode='name';codeSay('');codeBusy=false;codeDone=false;
   if(nameIn){nameIn.blur();nameIn.style.display='none';
     nameIn.setAttribute('maxlength','14');
     nameIn.setAttribute('type','text');nameIn.setAttribute('autocapitalize','characters');
@@ -5343,7 +5844,7 @@ function drawBoard(){
     for(var i=0;i<LB.rows.length;i++){
       var r=boardRowRect(i);
       if(r.y+r.h<top||r.y>bot)continue;
-      drawLbRow(r,LB.rows[i],i+1,LB.rows[i].id===playerId);
+      drawLbRow(r,LB.rows[i],i+1,isMine(LB.rows[i]));
     }
   }
   ctx.restore();
@@ -5419,7 +5920,7 @@ window.addEventListener('keydown',function(e){
   /* A and D steer the ship, so the game used to swallow them before the name
      field ever saw them: typing an A did nothing. While the field is up the
      game takes no keys at all. */
-  if(askName&&promptMode==='show'){
+  if(askName&&(promptMode==='show'||(promptMode==='code'&&codeDone))){
     var sk=e.key.toLowerCase();
     if(sk==='escape'||sk==='enter'||sk===' '){e.preventDefault();closeNamePrompt(false);}
     return;
@@ -5508,7 +6009,7 @@ window.addEventListener('keydown',function(e){
   if((k==='p'||k==='escape')&&state===PLAY){openSettings();return;}   /* openSettings sounds it */
   if(state===LEVELUP&&k>='1'&&k<='9'&&+k<=UPGRADES.length){applyChoice(+k-1);return;}
   if(state===SALV){if(k>='1'&&k<='3')applySalvage(+k-1);return;}
-  if(state===SHARD){if(shardT>=SHARD_READY)closeShard();return;}
+  if(state===SHARD){shardKey(k);return;}
   /* R deals again, X skips. Not S: that is a movement key, often already
      held as the cards come up, and one tap would throw a level away. */
   if(state===LEVELUP&&!e.repeat&&k==='r'){refreshCards();return;}
@@ -5544,7 +6045,18 @@ function pyFromEvent(e){
   var cy=evPt(e).clientY;
   return (cy-r.top)/r.height*H;
 }
-function cardCount(){return choices?choices.length:CARDS;}
+function cardCount(){
+  if(state===SALV&&salvChoices)return salvChoices.length;
+  return choices?choices.length:CARDS;
+}
+/* Three cards keep their size. A fourth or fifth salvage part (SCAVENGER)
+   closes the gaps first and only then shortens the plates, never below the
+   height their writing needs. */
+function cardDims(n){
+  var room=H-HUD_H-LU_HEAD_H-luPromptH()-4*6,h=CARD_H,g=CARD_GAP;
+  if(n*h+(n-1)*g>room){g=6;if(n*h+(n-1)*g>room)h=Math.max(46,Math.floor((room-(n-1)*g)/n));}
+  return {h:h,g:g};
+}
 /* heading+rule, stat grid, CHOOSE A CARD, the cards - evenly spaced under
    the HUD. One stack so the screen and the card hit-boxes cannot disagree. */
 var LU_HEAD_H=20, CARD_H=52, CARD_GAP=13, CARD_W=224;
@@ -5561,7 +6073,7 @@ function luPromptH(){return FH*2;}
    it put the cards' middle 47px below the middle of the screen - they are the
    thing being chosen and they should sit where the eye already is. */
 function luStack(){
-  var n=cardCount(),tot=n*CARD_H+(n-1)*CARD_GAP,
+  var n=cardCount(),cd=cardDims(n),tot=n*cd.h+(n-1)*cd.g,
       top=HUD_H,mid=Math.round((top+H)/2),
       cards=Math.round(mid-tot/2),
       head=luPromptH(),
@@ -5578,8 +6090,8 @@ function luStack(){
 function cardsL(){return UI_X+16;}
 function cardsR(){return UI_X+16+CARD_W;}
 function cardRect(i){
-  var top=luStack().ys[2];
-  return {x:cardsL(),y:top+i*(CARD_H+CARD_GAP),w:CARD_W,h:CARD_H};
+  var top=luStack().ys[2],cd=cardDims(cardCount());
+  return {x:cardsL(),y:top+i*(cd.h+cd.g),w:CARD_W,h:cd.h};
 }
 /* A pixel is a metre, and past a thousand of them a second it reads in
    kilometres. The cap is 300, so the second half of this will not fire
@@ -5619,8 +6131,8 @@ function cardDetail(c){
     Math.min(hpMax(),Math.round(Math.max(0,hp))+Math.ceil(hpMax()*REPAIR_FRAC))+'  HP';
   if(u.id==='fire')return pctTxt(upFire)+' \u2192 '+pctTxt(upFire+v/100);
   if(u.id==='dmg') return upDmg.toFixed(2)+'x \u2192 '+(upDmg+v/100).toFixed(2)+'x';
-  if(u.id==='luck')return upLuck+'% \u2192 '+(upLuck+v)+'%';
-  if(u.id==='crit')return upCrit+'% \u2192 '+(upCrit+v)+'%';
+  if(u.id==='luck')return upLuck+'% \u2192 '+Math.min(LUCK_FULL,upLuck+v)+'%';
+  if(u.id==='crit')return upCrit+'% \u2192 '+Math.min(PCT_FULL,upCrit+v)+'%';
   if(u.id==='critd')return upCritD.toFixed(2)+'x \u2192 '+(upCritD+v/100).toFixed(2)+'x';
   if(u.id==='xp')   return upXp.toFixed(2)+'x \u2192 '+(upXp+v/100).toFixed(2)+'x';
   if(u.id==='pick')return upPick+'% \u2192 '+Math.min(PCT_FULL,upPick+v)+'%';
@@ -5748,7 +6260,7 @@ function down(e){
   }
   if(paneTap(mx,my))return;
   if(askName){
-    if(promptMode==='show'){
+    if(promptMode==='show'||(promptMode==='code'&&codeDone)){
       /* One button: read it and dismiss. */
       if(inRect(nameOkRect(),mx,my)){sfx.pick();closeNamePrompt(false);}
       return;
@@ -5819,7 +6331,7 @@ function down(e){
     for(i=0;i<rw.length;i++)if(inRect(pageRect(i),mx,my)){activateRow(i);return;}
     return;
   }
-  if(state===SHARD){if(shardT>=SHARD_READY)closeShard();return;}
+  if(state===SHARD){shardTap(mx,my);return;}
   if(state===SALV){
     for(i=0;salvChoices&&i<salvChoices.length;i++)
       if(inRect(cardRect(i),mx,my)){applySalvage(i);return;}
@@ -5986,7 +6498,7 @@ function killAlien(a,i){
     burst(a.x,cy,14,a.t.col,1.5);
   }
   if(a.t.boss){burst(a.x,cy,40,a.t.col,2.2);burst(a.x,cy,20,'#ffffff',1.5);
-    sfx.killBoss();shake=Math.max(shake,6);bossBounty();bossKills++;
+    sfx.killBoss();shake=Math.max(shake,6);bossBounty();bossRushStart();bossKills++;
     /* the gate it was holding */
     var nk=unlockNext();
     if(nk){banner=(TYPES[nk]&&TYPES[nk].nm?TYPES[nk].nm:nk.toUpperCase())+' INBOUND';
@@ -5996,19 +6508,15 @@ function killAlien(a,i){
   else{burst(a.x,cy,10,a.t.col,1.3);sfx.killScout();}
   aliens.splice(i,1);
 }
-/* Beating a boss patches you up: short of a full three hearts and you are put
-   back to three, already at three or more and you gain one, never past the cap.
-   This replaces the old bonus for merely arriving at a boss wave. */
+/* Beating a boss repairs the hull to full, whatever it was at and however
+   big it has grown. It used to follow the old three-hearts rules - back up
+   to the STARTING ten, or up to the next four - which with a bigger hull
+   could hand back a single point. */
 function bossBounty(){
   var was=hp;
-  /* Below full you are put back to full, and three is the cap, so a boss
-     always leaves you on exactly three whole hearts. The rounding-up branch
-     is what used to carry you from three towards five; it now has nowhere
-     above the cap to go, which is the point. */
-  hp=(hp<START_HP)?Math.min(hpMax(),START_HP)
-                  :Math.min(hpMax(),(Math.floor(hp/SEG)+1)*SEG);
+  hp=hpMax();
   if(hp>was){
-    bannerCol='';banner=(was<START_HP)?'HULL RESTORED':'HULL PATCHED';
+    bannerCol='';banner='HULL RESTORED';
     bannerT=1.9;sfx.lifeGain();
     for(var i=0;i<14;i++)burst(ship.x+(Math.random()*40-20),SHIP_Y,2,'#ff4d6d',1.3);
   }
@@ -6083,6 +6591,7 @@ function pushAliensBack(){
 }
 function takeHit(cause,alienHit,dmg){
   if(dmg===undefined)dmg=SEG;        /* an unnamed source costs a whole heart */
+  if((itemN.shock||0)>0)shockWave();
   /* The force field is a wall, not armour: whatever it is hit with, the most
      it can cost is the field itself. A hit for fifty against a hundred takes
      fifty; a hit for a billion against a hundred takes the hundred and stops
@@ -6116,6 +6625,7 @@ function takeHit(cause,alienHit,dmg){
    window, so chip damage can never be spent as a way out of a bad screen. */
 function hullLoss(dmg,cause,alienHit,contact){
   hp-=dmg;
+  if(hp<=0&&phoenixReady()){phoenixRise();return;}
   if(hp<=0){
     if(contact){
       burst(ship.x,SHIP_Y+SHIP_H/2,36,'#8fe9ff',2.2);
@@ -6321,8 +6831,8 @@ function botMove(){
   /* Drops lie around it nearly all the time - aliens die where it is - so
      "fetch every drop first" meant it never left: a first try at this found
      no wreck at all in 160 s. A drop close by is still fetched; one further
-     out only bends the way to the next wreck toward it. (A drop left too far
-     behind is gone, so they are not ignored either.) */
+     out only bends the way to the next wreck toward it, so they are not
+     ignored either. */
   if(hold)return botArrive(salvW.x,salvW.y);
   if(gd<BOT_GEM_NEAR)return {x:gx,y:gy};
   var ob=botObjective();
@@ -6656,7 +7166,7 @@ function wupGrant(id,k,r,second){
    22. Missiles stay where they were, 38 / 246: poor on one, huge on many. */
 var SG_PELLETS=8,SG_CONE=0.70,SG_RANGE=125,SG_SPD=Math.round(330*VS),SG_DMG=1.2,
     SG_GAP=0.14,SG_RELOAD=1.15;
-var MS_GAP=1.4,MS_DMG=5,MS_BLAST=34,MS_DROP=0.24,MS_SPD=Math.round(320*VS),
+var MS_GAP=1.4,MS_DMG=5,MS_BLAST=40,MS_DROP=0.24,MS_SPD=Math.round(320*VS),
     MS_ACC=900,MS_TURN=5.5,MS_LIFE=3.2;
 var SN_GAP=2.5,SN_DMG=22,SN_SPD=Math.round(820*VS),SN_TURN=7,SN_READY=0.035;
 var wpn={shotgun:{t:0,left:0,gap:0},missile:{t:0,side:1},sniper:{t:0,aim:-Math.PI/2}};
@@ -6735,7 +7245,7 @@ function fireWeapons(dt){
      case the old rule is wanted back - it is the one condition on this line. */
   if(hasW('shotgun')){
     var S=wpn.shotgun,hd=headDrawn();
-    fr=wFire('shotgun');
+    fr=wFire('shotgun')*adrenMul();
     S.t-=dt;
     if(S.left>0){S.gap-=dt;if(S.gap<=0){sgBlast(hd);S.left--;S.gap=SG_GAP/fr;}}
     else if(S.t<=0){
@@ -6745,7 +7255,7 @@ function fireWeapons(dt){
   }
   /* ---- missiles: one pod, then the other ---- */
   if(hasW('missile')){
-    var M=wpn.missile;M.t-=dt;fr=wFire('missile');
+    var M=wpn.missile;M.t-=dt;fr=wFire('missile')*adrenMul();
     if(M.t<=0){
       var mt=pickClosest(false);
       if(mt){launchMissile(mt,M.side);M.side=-M.side;M.t=MS_GAP/fr;}
@@ -6755,7 +7265,7 @@ function fireWeapons(dt){
   /* ---- sniper: turns to the toughest target, fires when lined up ---- */
   if(hasW('sniper')){
     var N=wpn.sniper,st=pickToughest(),want;
-    N.t-=dt;fr=wFire('sniper');
+    N.t-=dt;fr=wFire('sniper')*adrenMul();
     want=st?Math.atan2((st.y+st.t.h/2)-ship.y,st.x-ship.x):headDrawn();
     var nd=angDiff(want,N.aim),ns=SN_TURN*dt;
     N.aim+=(Math.abs(nd)<=ns)?nd:(nd>0?ns:-ns);
@@ -6812,7 +7322,7 @@ function launchMissile(tg,side){
 }
 /* How far off the screen counts as left behind, for how long, and the
    distance past which it comes back at once. */
-var FAR_PAD=140,FAR_T=3.5,FAR_T_BOSS=12,FAR_HARD=2400,relocated=0;
+var FAR_PAD=140,FAR_T=5,FAR_T_BOSS=12,FAR_HARD=2400,relocated=0;
 function relocate(a){
   var sp=Math.hypot(vel.x,vel.y),
       base=sp>20?Math.atan2(vel.y,vel.x):Math.random()*Math.PI*2,
@@ -6890,6 +7400,12 @@ function solidAt(x,y){
    nose of the hull now. */
 var BULLET_COL={sg:['#ff8a2b','#ffb03a'],sn:['#1f9d3a','#8dffaa'],mg:['#fff200','#fffbb3']};
 function updateBullets(dt){
+  updateBulletsInner(dt);
+  /* set off after the loop: a blast kills things, and killing mid-loop would
+     pull the list out from under the bullets still being stepped */
+  while(booms.length){var bm=booms.shift();boomN++;explode(bm[0],bm[1],bm[2],bm[3],bm[4]);}
+}
+function updateBulletsInner(dt){
   var b,bu,i,a,k,n,fx,fy,sp,gone,cr,dv,hr,m,rk,ex,ey;
   for(b=bullets.length-1;b>=0;b--){
     bu=bullets[b];
@@ -6918,6 +7434,7 @@ function updateBullets(dt){
         a.fl=0.07;hits++;
         burst(fx,fy,cr?4:2,cr?'#ffd34d':(BULLET_COL[bu.w]||BULLET_COL.mg)[1],cr?1.2:0.9);
         addDmgNum(a.x,fy,hr.dealt>0?hr.dealt:hr.absorbed,cr,a.t.w/2);
+        if(bu.w!=='esc'){boomRolls++;if(Math.random()<boomChance())booms.push([fx,fy,bu.d*BOOM_K,bu.cc,bu.cm]);}
         if(a.hp<=0){killAlien(a,i);i--;}else sfx.hit();
         /* through it if it has pierce left, spent on it if not */
         if(bu.pc>0){bu.pc--;bu.hit.push(a);}else{gone=true;break;}
@@ -7159,7 +7676,7 @@ function update(dt){
   var sdv=autoPlay?null:stickDir();
   if(sdv&&moveT<=0){dir=sdv.x;iy=sdv.y;}
   if(moveT>0)iy=0;
-  var top=shipTop();
+  var top=shipTop()*adrenMul();
   if(dir||iy){
     /* Steering, made agile. The speed is split into the part along where
        you are pointing and the part across it. Along it, thrust builds speed
@@ -7246,7 +7763,7 @@ function update(dt){
 
   /* ---- the guns: every weapon fitted, then every projectile in flight ---- */
   if(respawnT<=0)fireWeapons(dt);else{fireT=0;}
-  updateEscorts(dt);updateAttract(dt);
+  updateEscorts(dt);updateAttract(dt);if(rushT>0)rushT=Math.max(0,rushT-dt);updatePlateRings(dt);updateHoles(dt);
   updateBullets(dt);
   updateMissiles(dt);
   updateBlasts(dt);
@@ -7450,10 +7967,12 @@ function update(dt){
     var hh=heals[hv];hh.x+=hh.vx*dt;hh.y+=hh.vy*dt;hh.vx*=0.94;hh.vy*=0.95;
     hh.life-=dt;if(hh.life<=0)heals.splice(hv,1);
   }
+  gemPackT-=dt;
+  if(gemPackT<=0){gemPackT=1;if(gems.length>GEM_PACK_AT)packGems();}
+  var gemFx=0;
   for(var gi=gems.length-1;gi>=0;gi--){
     var gm=gems[gi];gm.t+=dt;
     var gdx=ship.x-gm.x,gdy=ship.y-gm.y,gd=Math.hypot(gdx,gdy)||1;
-    if(gd>cullR()&&!gm.vac){gems.splice(gi,1);continue;}   /* left too far behind */
     var mag=pickR();
     if(gm.vac){                                   /* the ATTRACTION DEVICE has it */
       gm.vt=(gm.vt||0)+dt;
@@ -7464,9 +7983,13 @@ function update(dt){
       gm.x+=(gdx/gd)*pull*dt;gm.y+=(gdy/gd)*pull*dt;
     }
     if(gd<GEM_PICK){
-      addXp(gm.v);gemsGot++;gems.splice(gi,1);
-      burst(gm.x,gm.y,3,C_XP,0.6);
-      sfx.pick&&sfx.pick();
+      addXp(gm.v);gemsGot+=gm.c||1;gems.splice(gi,1);
+      /* An attractor pull late in a run lands thousands of piles in a few
+         seconds. A sound and three sparks for every one of them took the
+         frame from 16 ms to about 2 s, so pickups share one sound per 50 ms
+         and only the first few in a frame throw sparks. */
+      if(gemFx<6){burst(gm.x,gm.y,3,C_XP,0.6);gemFx++;}
+      if(gameT-gemSndT>=0.05){gemSndT=gameT;sfx.pick&&sfx.pick();}
     }
   }
   for(var dn=dnums.length-1;dn>=0;dn--){
@@ -7491,17 +8014,13 @@ function update(dt){
   stepT-=dt;
   if(stepT<=0){
     stepT=STEP_SECS;
-    if(wi+1===MAXWAVE){
-      /* The hundredth step still opens insanity, it is just reached by
-         lasting rather than by clearing. */
-      newBest=!testRun&&!probed&&!devMode&&kills>best;
-      if(newBest)best=kills;
-      MUS.stop();sfx.win();state=WIN;running=false;
-      lbSubmit(kills,runSecs());
-      return;
-    }
     reward(25*(wi+1));          /* what clearing a wave used to pay */
     stepUp(wi+1);
+    /* The hundredth step is insanity, and the run simply carries on into it.
+       It used to stop on an ALL 100 WAVES DOWN screen - waves this game no
+       longer has - and going through that screen restarted the run's boss
+       count and its unlocks. */
+    if(wi===MAXWAVE){banner='INSANITY';bannerT=2.4;bannerCol='';sfx.win();}
   }
   /* the boss clock - never two at once, and never one during a colony */
   if(!bossAlive()&&colony<=0){
@@ -7512,6 +8031,7 @@ function update(dt){
   if(colony>0)colony-=dt;
   else{
     colonyT-=dt;
+    if(radarAng===null&&colonyT>0&&colonyT<=radarWarn())radarAng=Math.random()*Math.PI*2;
     if(colonyT<=0){startColony();colonyArm();}
   }
   topUpQueue();
@@ -8611,6 +9131,13 @@ function drawRunHud(){
   ht=Math.max(0,Math.ceil(hp))+' / '+hm;
   txt(ht,x+rw+6,hy+1,col);
   if(sm>0)txt(Math.ceil(sh)+' / '+sm,x+rw+6,sy-2,SH_COL);
+  /* what is running right now, under the bars */
+  var stx=x,sty=hy+RH_H+5,a0=ctx.globalAlpha,st;
+  if(rushT>0){st='BOSS RUSH 2X '+Math.ceil(rushT)+'S';txt(st,stx,sty,'#ffd34d');
+    var full=10+5*Math.max(0,(itemN.bossrush||1)-1);
+    ctx.fillStyle='#ffd34d';ctx.fillRect(stx,sty+9,Math.round(txtW(st)*Math.min(1,rushT/full)),1);
+    stx+=txtW(st)+10;}
+  if(adrenOn()){ctx.globalAlpha=a0*(0.6+0.4*Math.sin(gameT*9));txt('ADRENALINE',stx,sty,'#ff4d6d');ctx.globalAlpha=a0;}
 
   /* the clock, where the wave counter was */
   t=clockTxt(runT);
@@ -8914,7 +9441,7 @@ function tallyItems(){
           ['DISTANCE',(dist/100).toFixed(1)+'KM','#7cf0c0'],
           ['BOSSES',String(bossKills),C_INS],
           ['SPECIES',unlocked+'/'+ROSTER.length,'#ff9c8a'],
-          ['SALVAGE',gemsSeen?Math.round(gemsGot/gemsSeen*100)+'%':'-',C_XP],
+          ['SALVAGE',salvShown(),C_XP],
           ['NEXT BOSS',bossAlive()?'NOW':clockTxt(Math.max(0,bossT)),C_GOLD]];
 }
 var INFO_ROW=22,INFO_H=INFO_ROW*2;
@@ -9365,7 +9892,9 @@ function unlkTipPlace(t,w,h){
   var cx=Math.max(6,Math.min(W-6-w,Math.round(t.x+t.w/2-w/2))),
       cy=Math.max(6,Math.min(H-6-h,t.y)),
       cb=Math.max(6,Math.min(H-6-h,t.y+t.h-h)),
-      C=[{x:t.x+t.w+8,y:cy},{x:t.x+t.w+8,y:cb},{x:cx,y:t.y+t.h+6},
+      /* the end of the tile's own row: a short row has room past it */
+      re=unlkTilesNow.reduce(function(m,q){return q.r.y===t.y?Math.max(m,q.r.x+q.r.w):m;},t.x+t.w),
+      C=[{x:t.x+t.w+8,y:cy},{x:t.x+t.w+8,y:cb},{x:re+8,y:cy},{x:re+8,y:cb},{x:cx,y:t.y+t.h+6},
          {x:t.x+t.w+8,y:t.y+t.h+6},{x:t.x-8-w,y:t.y+t.h+6},{x:cx,y:t.y-6-h},
          {x:t.x-8-w,y:cy},{x:t.x-8-w,y:cb}],
       /* the other tiles and the rarity names beside them, the title and
@@ -9802,8 +10331,8 @@ function infoRows(){return [
                           '0% IS MOSTLY COMMON. 1000% IS ALL GOLD.']],
   ['XP GAIN',    C_XP,   ['MULTIPLIES XP, SO MORE LEVELS AND MORE',
                           'CARDS. YOUR SCORE IS NOT AFFECTED.']],
-  ['HULL',       '#ff4d6d',['THREE HEARTS, FOUR SEGMENTS EACH.',
-                          'KILLING A BOSS PATCHES YOU BACK UP.']]
+  ['HULL',       '#ff4d6d',['YOUR HULL BAR, 10 HP TO START.',
+                          'KILLING A BOSS REPAIRS YOU TO FULL.']]
 ];}
 /* ================= the tutorial =================
    A real run, stopped dead and narrated. It is not a mock-up of the run UI:
@@ -9856,7 +10385,7 @@ function tutSteps(){var pc=hasMouse(),fs=fsApi(),A={dock:'auto'};return [
   ['HULL INTEGRITY',[[['THIS',null],['GREEN BAR',C_HULL],['IS YOUR HULL. THE NUMBERS ARE WHAT IS LEFT OUT OF YOUR MAXIMUM.',null]],
     'IT TURNS AMBER BELOW HALF AND RED BELOW A QUARTER.',
     'ANY ALIEN THAT TOUCHES YOU TAKES A CHUNK - BIGGER ONES TAKE MORE. AT ZERO, YOUR RUN IS OVER.',
-    [['THE',null],['HULL INTEGRITY',C_HULL],['MOD RAISES THE MAXIMUM, AND THE EXTRA ARRIVES REPAIRED. KILLING A BOSS PATCHES YOU UP.',null]]],'hull',A],
+    [['THE',null],['HULL INTEGRITY',C_HULL],['MOD RAISES THE MAXIMUM, AND THE EXTRA ARRIVES REPAIRED. KILLING A BOSS REPAIRS YOU TO FULL.',null]]],'hull',A],
   ['FORCE FIELD',[[['THE THIN',null],['PURPLE BAR',SH_COL],['ABOVE IT IS YOUR FORCE FIELD - IT APPEARS ONCE YOU INSTALL THE',null],['FORCE FIELD',SH_COL],['MOD.',null]],
     'IT TAKES EVERY HIT BEFORE YOUR HULL, AND A BIG HIT NEVER SPILLS OVER INTO THE HULL.',
     'GO '+SH_DELAY+' SECONDS WITHOUT A HIT AND IT RECHARGES.',
@@ -10635,7 +11164,7 @@ function render(){
       ctx.fillStyle=pt.c;ctx.fillRect(Math.round(pt.x),Math.round(pt.y),1,1);
     }
     ctx.globalAlpha=1;
-    drawMissiles();drawBlasts();
+    drawHoles();drawMissiles();drawBlasts();drawPlateRings();
     drawShocks();
     drawHeals();drawDmgNums();
     /* not while launching: the flying ship IS the ship until it lands, and
@@ -10656,6 +11185,7 @@ function render(){
        tutorial is the one caller left: its steps point AT that bar's parts
        by name, so it keeps the bar until the tutorial itself is redone. */
     drawRunHud();
+    drawRadar();
     drawStick();
     if(runAl<1)ctx.globalAlpha=runAl;
     /* The columns used to be drawn here, in the margins, before the screens
@@ -10863,7 +11393,20 @@ var last=performance.now();
    to edge before anything else, so by the time this runs there is a complete
    frame underneath. */
 var shown=false;
+/* The next frame is asked for FIRST, and anything that goes wrong inside one
+   is caught. It used to be asked for last, so a single error anywhere in a
+   frame - a sound the phone refused was enough - meant there was no next
+   frame: the game froze on its last picture, still showing the cards, and
+   every tap after that went into a screen that was no longer really there.
+   The error is still raised (on its own, a moment later) so it shows up in
+   the console and in testing; it just cannot stop the game any more. */
+var frameErrs=0;
 function frame(now){
+  requestAnimationFrame(frame);
+  try{frameBody(now);}
+  catch(e){frameErrs++;if(frameErrs<=5)setTimeout(function(){throw e;},0);}
+}
+function frameBody(now){
   var dt=(now-last)/1000;last=now;
   if(dt>0.05)dt=0.05;
   if(TRT>0)TRT=Math.max(0,TRT-dt);
@@ -10877,7 +11420,6 @@ function frame(now){
       al:aliens.length,bu:bullets.length,pa:parts.length,mi:missiles.length});}
   else{update(dt);render();}
   if(!shown){shown=true;try{cv.style.visibility='visible';}catch(e){}}
-  requestAnimationFrame(frame);
 }
 /* the ship's headings, rasterised once before the first frame */
 ship={x:0,y:0};cam={x:0,y:0};vel={x:0,y:0};aliens=[];bullets=[];rocks=[];parts=[];queue=[];wi=0;
@@ -10889,6 +11431,7 @@ blockT=0;curw=waveDef(0);level=1;xp=0;xpNeed=xpForLevel(1);pendLv=0;choices=null
 /* First visit: ask who they are, over the menu, with Later always available. */
 if(!playerName)openNamePrompt();
 lbLoad();
+lbRegister();
 /* A window onto the run for the test harnesses. Read-only. */
 window.__E={s:function(){return{state:state,PLAY:PLAY,wi:wi,level:level,secs:runSecs(),best:best,runT:runT,dist:dist,ai:autoPlay,
   aliens:aliens.length,rocks:rocks.length,bullets:bullets.length,
@@ -10968,6 +11511,7 @@ window.__E={s:function(){return{state:state,PLAY:PLAY,wi:wi,level:level,secs:run
   fieldTo:function(f){sh=shMax()*f;return sh;},
   thrustTo:function(v){upThrust=v;return shipTop();},
   luBtns:function(){return [luBtnRect(0),luBtnRect(1)];},
+  audio:function(){return {frameErrs:frameErrs,errs:audioErrs,last:audioErrLast,vol:[sndMaster,sndMusic,sndShot],on:[onMaster,onMusic,onShot]};},
   lu:function(){return {state:state,pend:pendLv,left:refreshLeft,lock:lvlLock,hand:choices?choices.map(function(c){return c.u.id+':'+c.r;}):null,w:loadW.join(','),m:loadM.join(',')};},
   kills:function(){return {kills:kills,gems:gems.length,hp:hp,aliens:aliens.length};},
   near:function(){var on=0,ahead=0,tot=aliens.length,i,a,dx,dy,h=Math.atan2(vel.y,vel.x);
@@ -10978,7 +11522,9 @@ window.__E={s:function(){return{state:state,PLAY:PLAY,wi:wi,level:level,secs:run
       hp:hp,sh:+sh.toFixed(1)};},
   load:function(w,m){if(w)loadW=w.slice();if(m)loadM=m.slice();return {w:loadW,m:loadM};},
   head:function(){return head;},
-  items:function(){return {frags:frags,tot:fragsTot,need:shardNeed,shards:shardsGot,q:shardQ,
+  banishGeo:function(){return {btn:banishRect(),yes:banishYes(),no:banishNo(),card:banishCard()};},
+  items:function(){return {banished:Object.keys(banished),banishLeft:banishLeft,banishAsk:banishAsk,canBanish:canBanish(),
+    frags:frags,tot:fragsTot,need:shardNeed,shards:shardsGot,q:shardQ,
     n:JSON.parse(JSON.stringify(itemN)),escorts:escorts.length,state:state,t:shardT,
     item:shardItem?shardItem.id:null,r:shardR,kills:kills};},
   shardNext:function(r,id){shardForce=r;shardForceId=id||null;shardQ++;return shardQ;},
@@ -10986,10 +11532,35 @@ window.__E={s:function(){return{state:state,PLAY:PLAY,wi:wi,level:level,secs:run
     o.push({d:bullets[i].d,cc:bullets[i].cc,cm:bullets[i].cm,pc:bullets[i].pc});
     var mg=null;for(i=0;i<bullets.length;i++)if(bullets[i].w==='mg'){mg={d:bullets[i].d,pc:bullets[i].pc};break;}
     return {esc:o.slice(0,3),n:o.length,mg:mg};},
+  board:function(){return {mode:LB.mode,rows:LB.rows.map(function(r){return {name:r.name,kills:r.kills,mine:isMine(r)};}),name:playerName,ship:SHIP_THEMES[shipTheme].k,msg:codeMsg,msg2:typeof codeMsg2!=='undefined'?codeMsg2:'',done:typeof codeDone!=='undefined'?codeDone:null,ask:askName,hashed:typeof myH!=='undefined'?!!myH:null};},
+  gemSum:function(){var v=0,c=0,i;for(i=0;i<gems.length;i++){v+=gems[i].v;c+=gems[i].c||1;}return {n:gems.length,v:v,c:c,seen:gemsSeen,got:gemsGot,salv:salvShown()};},
   gemInfo:function(){var far=0,i;for(i=0;i<gems.length;i++)if(Math.hypot(gems[i].x-ship.x,gems[i].y-ship.y)>pickR())far++;
     return {n:gems.length,far:far,pickR:pickR(),xp:xp,lvl:level};},
   dropGemsAround:function(n,d){for(var i=0;i<n;i++){var a=i/n*Math.PI*2;dropGem(ship.x+Math.cos(a)*d,ship.y+Math.sin(a)*d,1);}return gems.length;},
   giveItem:function(id,k){for(var q=0;q<(k||1);q++)gainItem(itemById(id));return itemN[id];},
+  hitBoss:function(dv){for(var i=0;i<aliens.length;i++)if(aliens[i].t.boss){var h0=aliens[i].hp+aliens[i].sh;applyHit(aliens[i],dv);
+    return +(h0-aliens[i].hp-aliens[i].sh).toFixed(3);}return null;},
+  holeOnBoss:function(){for(var i=0;i<aliens.length;i++)if(aliens[i].t.boss){var a=aliens[i];holes.push({x:a.x,y:a.y+a.t.h/2,t:0,spin:0});return {hp:Math.round(a.hp),max:Math.round(a.max)};}return null;},
+  holeTest:function(){var H0=holes[0];if(!H0)return null;var n=0,i,a,boss=null;for(i=0;i<aliens.length;i++){a=aliens[i];
+    if(Math.hypot(a.x-H0.x,a.y+a.t.h/2-H0.y)<=HOLE_R)n++;if(a.t.boss)boss={hp:Math.round(a.hp),max:Math.round(a.max),d:Math.round(Math.hypot(a.x-H0.x,a.y+a.t.h/2-H0.y))};}
+    return {inReach:n,t:+H0.t.toFixed(2),boss:boss};},
+  putAt:function(n,dx,dy,spread){var i,t=TYPES.scout;for(i=0;i<n;i++){var an=i/n*Math.PI*2;aliens.push(newAlien(t,ship.x+dx+Math.cos(an)*spread,ship.y+dy+Math.sin(an)*spread-t.h/2,0,{sh:0,list:[],drp:0,regen:0,splits:0,swift:1}));}return aliens.length;},
+  ins:function(){return {phoenixUsed:phoenixUsed,ready:phoenixReady(),hp:hp,hpMax:hpMax(),invT:invT,state:state,
+    holes:holes.length,holeT:holeT,gap:holeGap(),opened:holesN,hole:holes[0]?{x:Math.round(holes[0].x-ship.x),y:Math.round(holes[0].y-ship.y),t:+holes[0].t.toFixed(2)}:null,head:head};},
+  ultras:function(){return {radarAng:radarAng,colonyT:colonyT,colony:colony,colonyAng:colonyAng,warn:radarWarn(),
+    boom:boomChance(),booms:boomN,rolls:boomRolls,shockR:shockR(),shocks:plateRings.length,blasts:blasts.length,bonus:shardBonus,lucky:shardLucky,shards:shardsGot,q:shardQ};},
+  colonyIn:function(t){colonyT=t;colony=0;return colonyT;},
+  stepSoon:function(n){wi=n;curw=waveDef(wi);stepT=0.2;return wi;},
+  runInfo:function(){return {wi:wi,state:state,banner:banner,unlocked:unlocked,bossSeen:bossSeen,bossKills:bossKills,running:running,ins:wi+1>MAXWAVE,blast:MS_BLAST,farT:FAR_T};},
+  farOne:function(d){var t=TYPES.scout,a=newAlien(t,ship.x+d,ship.y-t.h/2,0,{sh:0,list:[],drp:0,regen:0,splits:0,swift:1});aliens.push(a);window.__far=a;return aliens.length;},
+  farWhere:function(){var a=window.__far;return a?{dx:Math.round(a.x-ship.x),dy:Math.round(a.y-ship.y),farT:+(a.farT||0).toFixed(2),alive:aliens.indexOf(a)>=0}:null;},
+  setRadar:function(a){radarAng=a;return radarAng;},
+  hitMe:function(d){takeHit('test',true,d);return hp;},
+  near:function(R){var n=0,dmin=1e9,i,a,d;for(i=0;i<aliens.length;i++){a=aliens[i];d=Math.hypot(a.x-ship.x,a.y+a.t.h/2-ship.y);if(d<R)n++;if(d<dmin)dmin=d;}return {n:n,dmin:Math.round(dmin),all:aliens.length};},
+  putNear:function(n,d){var i,t=TYPES.scout;for(i=0;i<n;i++){var an=i/n*Math.PI*2;aliens.push(newAlien(t,ship.x+Math.cos(an)*d,ship.y+Math.sin(an)*d-t.h/2,0,{sh:0,list:[],drp:0,regen:0,splits:0,swift:1}));}return aliens.length;},
+  rares:function(){return {bounty:bountyMul(),adrenOn:adrenOn(),adren:adrenMul(),scav:scavN(),rushT:rushT,rush:rushMul(),
+    gap:fireGap(),top:shipTop()*adrenMul(),hp:hp,hpMax:hpMax(),salv:salvChoices?salvChoices.length:0,xp:xp,frags:frags,
+    lvl:level,need:xpNeed,tot:totXp()};},
   stats:function(){return {dmg:upDmg,fire:upFire,crit:upCrit,luck:upLuck,thrust:upThrust,top:shipTop(),
     hull:upHull,hp:hp,hpMax:hpMax(),pick:upPick,pickR:pickR(),xp:upXp,critd:upCritD,
     field:upField,fp:shMax(),sh:sh,frame:upFrame,thorn:thornDmg()};},
@@ -11002,6 +11573,7 @@ window.__E={s:function(){return{state:state,PLAY:PLAY,wi:wi,level:level,secs:run
   ui:function(){return {menu:MENU_ITEMS.map(function(m,i){return {lab:m[0],r:menuRect(i)};}),
     page:(state===SETTINGS&&setPage===0)?pageRows().map(function(r,i){return {lab:r[0],r:pageRect(i)};}):null,
     gp:(state===SETTINGS&&setPage===3)?gpRows().map(function(r,i){return {lab:r[0],r:gpRect(i)};}):null,
+    pf:(state===SETTINGS&&setPage===4)?pfRows().map(function(r,i){return {lab:r[0],r:pfRect(i)};}):null,
     back:backRect(),state:state,setPage:setPage,
     unlk:state===UNLK?unlkTiles().map(function(t){return {lab:t.lab,r:t.r};}):null,
     unlkTabs:[0,1,2].map(unlkTab3Rect),unlkTab:unlkTab,unlkSel:unlkSel};},
@@ -11370,6 +11942,7 @@ window.__E={s:function(){return{state:state,PLAY:PLAY,wi:wi,level:level,secs:run
       if(df<0.12){d=Math.hypot(a.x-ship.x,cy-ship.y);if(d<tbd){tbd=d;
         tb={onScreen:Math.abs(a.x-cam.x)<=W/2+a.t.w/2&&Math.abs(cy-cam.y)<=H/2+a.t.h/2};}}}
     return {onScreen:on,offScreen:off,nearest:best,aimedAt:tb};},
+  setHp:function(v){hp=Math.max(1,Math.min(hpMax(),v));return [hp,hpMax()];},
   hpState:function(){return{hp:hp,hpMax:hpMax(),sh:sh,shMax:shMax(),
     reach:Math.round(pickR()),top:Math.round(shipTop())};},
   botV:function(){return botMove();},
@@ -11401,7 +11974,7 @@ window.__E={s:function(){return{state:state,PLAY:PLAY,wi:wi,level:level,secs:run
 /* Everything above that can change a run marks it as touched. The few that
    only READ are left alone, so looking does not cost a run its place. */
 (function(){
-  var readOnly={s:1,vel:1,opp:1,ui:1,items:1,stats:1,shardOdds:1,escSample:1,gemInfo:1,botDbg:1,botPick:1,map:1,chart:1,deck:1,mix:1,curve:1,wpn:1,near:1,kills:1,lu:1,
+  var readOnly={holeTest:1,ins:1,runInfo:1,farWhere:1,ultras:1,rares:1,audio:1,s:1,vel:1,opp:1,ui:1,items:1,stats:1,shardOdds:1,escSample:1,gemInfo:1,gemSum:1,board:1,banishGeo:1,botDbg:1,botPick:1,map:1,chart:1,deck:1,mix:1,curve:1,wpn:1,near:1,kills:1,lu:1,
                 luBtns:1,bosses:1,head:1,shotLogGet:1,dummyHits:1,dummyHp:1,curseStats:1,
                 wstat:1,wtip:1,dealt:1,losTo:1,tut:1,wrecks:1};
   Object.keys(window.__E).forEach(function(k){
