@@ -825,40 +825,35 @@ for(var ti=0;ti<SHIP_THEMES.length;ti++){
   if(!SHIP_THEMES[ti].H)SHIP_THEMES[ti].H=SHIP_THEMES[ti].A;
   SHIP_THEMES[ti].icon=mk(SHIP,SHIP_THEMES[ti]);
 }
-/* Bullet colours, one per hull colour, so the gun can match the hull or
-   deliberately clash with it. B is the body, T the glint on its leading two
-   pixels - the same two-tone the gun has always drawn.
-   YELLOW is the exact pair it has fired since the beginning and stays the
-   default, so nobody's bullets change colour by installing this.
-   The other five were picked by measurement, not by eye: every body reads at
-   least 8:1 against the field's #05040c (yellow 15.7, green 12.0, orange 9.8,
-   purple 9.8, blue 9.5, red 9.3) and the closest pair of them is 36 dE apart,
-   so no two are mistakable. Red and purple started at 6.7 and 7.2 and were
-   lifted; lifting purple also took it from 13 dE off the insanity purple to
-   34, which it had been close enough to borrow meaning from. */
-var BULLET_THEMES=[
-  {k:'YELLOW',B:'#ffe066',T:'#fff7c2'},
-  {k:'BLUE',  B:'#5cb8ff',T:'#d6efff'},
-  {k:'RED',   B:'#ff8f8f',T:'#ffdede'},
-  {k:'GREEN', B:'#5ce07a',T:'#d6f7de'},
-  {k:'ORANGE',B:'#ff9c3a',T:'#ffe0c2'},
-  {k:'PURPLE',B:'#cfa0ff',T:'#f0ddff'}
+/* Engine flame colours. Bullet colours used to sit here, but every weapon
+   draws its rounds in its own colour now, so a bullet colour changed nothing
+   but the one nose pixel it was painted on. The flame is the part of the ship
+   that is actually on screen all the time, so that is what you pick instead.
+   O is the flame's body, Y its hotter core, R the tail a long flame grows at
+   speed and W the white-hot heart of a big one. ORANGE is the flame it has
+   always had, and stays the default. */
+var FLAME_THEMES=[
+  {k:'ORANGE',O:'#ff8a2b',Y:'#ffe066',R:'#ff5a1f',W:'#fff6d8'},
+  {k:'BLUE',  O:'#2f8cff',Y:'#8fe9ff',R:'#1f5fd8',W:'#eefcff'},
+  {k:'GREEN', O:'#3fcf3f',Y:'#c8ff7a',R:'#1f9a2f',W:'#f4ffe6'},
+  {k:'PURPLE',O:'#9b4fff',Y:'#e2b8ff',R:'#6a2bd8',W:'#fbf2ff'},
+  {k:'PINK',  O:'#ff4fa8',Y:'#ffc2e0',R:'#e02b7a',W:'#fff0f7'},
+  {k:'WHITE', O:'#b8c8dc',Y:'#ffffff',R:'#7f93ad',W:'#ffffff'}
 ];
-var bulletTheme=0;                     /* the yellow it has always been */
-/* stored by name, like the hull, so reordering the row repaints nobody */
-try{var _bt=localStorage.getItem('vr_bullet');
-  if(_bt!==null)for(var bi0=0;bi0<BULLET_THEMES.length;bi0++)
-    if(BULLET_THEMES[bi0].k===_bt)bulletTheme=bi0;}catch(e){}
-/* YOUR ship, hull and gun together. The sprite's top pixel is D - the nose,
-   and the exact spot a bullet leaves from - so it is painted in the bullet's
-   colour rather than the flat white it shares with every other sprite. That
-   makes the gun read as the thing that fires those rounds.
-   Only your own ship: SHIP_THEMES[i].icon stays white-nosed, because that is
-   what paints OTHER people's ships on the leaderboard and what the hull
-   swatches show, and neither of those has anything to do with your gun. */
+var flameTheme=0;
+/* stored by name, like the hull */
+try{var _ft=localStorage.getItem('vr_flame');
+  if(_ft!==null)for(var fi0=0;fi0<FLAME_THEMES.length;fi0++)
+    if(FLAME_THEMES[fi0].k===_ft)flameTheme=fi0;}catch(e){}
+/* YOUR ship's sprite: the hull's colours, and the engine's glow (the E and F
+   pixels on the bottom row, where the flame comes out) in the flame's. The
+   nose used to be painted the bullet colour; it is plain white again.
+   SHIP_THEMES[i].icon keeps the standard orange engine - it paints OTHER
+   people's ships on the board, and their flames are theirs. */
 function shipOver(i){
-  var o={},k;for(k in SHIP_THEMES[i])o[k]=SHIP_THEMES[i][k];
-  o.D=BULLET_THEMES[bulletTheme].B;
+  var o={},k,f=FLAME_THEMES[flameTheme]||FLAME_THEMES[0];
+  for(k in SHIP_THEMES[i])o[k]=SHIP_THEMES[i][k];
+  o.E=f.O;o.F=f.Y;
   return o;
 }
 /* The menu shows the hull big, so it gets its own sprite at 9x rather than
@@ -866,6 +861,7 @@ function shipOver(i){
    colour - and never per frame. */
 var MENU_SHIP_K=9,SHIP_RUN_K=2,SHIP_SPR,MENU_SHIP,SHIP_1X;
 function rebuildShip(){
+  if(typeof HULL_CACHE!=='undefined'){HULL_CACHE={};HULL_CN=0;}
   var sp=mk(SHIP,shipOver(shipTheme));
   /* The 1x hull is kept as well as the 2x and 9x ones. The launch draws from
      THIS at whatever size it is passing through, so every frame is a plain
@@ -874,14 +870,14 @@ function rebuildShip(){
      of nine, which is the other way this can look broken. */
   SHIP_1X=sp;SHIP_SPR=scale2(sp);MENU_SHIP=scaleK(sp,MENU_SHIP_K);
   /* the headings come off this sprite, so they are thrown away with it
-     whenever the hull or the gun colour changes */
+     whenever the hull changes */
   if(typeof bakeShipRot==='function')bakeShipRot();
 }
 rebuildShip();
 var SHIP_W=SHIP_SPR.width,SHIP_H=SHIP_SPR.height;
-function setBulletTheme(i){
-  bulletTheme=i;rebuildShip();
-  try{localStorage.setItem('vr_bullet',BULLET_THEMES[i].k);}catch(e){}
+function setFlameTheme(i){
+  flameTheme=i;applyFlame();rebuildShip();
+  try{localStorage.setItem('vr_flame',FLAME_THEMES[i].k);}catch(e){}
 }
 function setShipTheme(i){
   shipTheme=i;rebuildShip();
@@ -1046,11 +1042,16 @@ var INS_HP=HP_GROW,      /* health: the SAME rate as waves 1-100 */
     INS_BIAS=0.022,      /* push the mix toward the deep roster */
     INS_BIAS_RAMP=70;
 function insDepth(wave){return Math.max(0,wave-MAXWAVE);}
-/* The wave-100 weights, computed once. Freezing them is what stops the mix
-   sliding back toward scouts the deeper the run goes. */
+/* The roster as it stands NOW, every step. These used to be frozen the first
+   time insanity needed them, from back when the mix slid by wave number and
+   freezing was what stopped it drifting back toward scouts. It no longer
+   slides - it is set by what is unlocked - so all the freeze still did was
+   lock out anything unlocked AFTER the gate: a run that reached wave 100
+   with two bosses still to kill never saw a phantom or a colossus, however
+   many bosses it killed afterwards. */
 var _insW=null;
 function insWeights(wave){
-  if(!_insW)_insW=rosterWeights(MAXWAVE);
+  _insW=rosterWeights(MAXWAVE);
   var t=insDepth(wave),ramp=Math.min(1,t/INS_BIAS_RAMP),out=[],i;
   for(i=0;i<_insW.length;i++)
     out.push({k:_insW[i].k,w:_insW[i].w*Math.pow(1+INS_BIAS,i*ramp)});
@@ -1466,12 +1467,12 @@ function hasMouse(){
 }
 try{var _al=localStorage.getItem('vr_auto');if(_al!==null)autoLevel=(_al==='1');}catch(e){}
 /* the machine gun's: it keeps the old names because it was the only gun */
-function fireGap(){return 1/(FIRE_RATE*wFire('mg')*adrenMul());}
+function fireGap(){return 1/(FIRE_RATE*wFire('mg')*fireMul());}
 function bulletDmg(){return DMG*upDmg;}
 function pct(m){return Math.round((m-1)*100);}
 
 /* ================= waves ================= */
-var VERSION='V2.162';
+var VERSION='V2.171';
 var MAXWAVE=100;
 /* Difficulty is carried by HP, speed, concurrency and spawn rate rather than
    by ever-longer waves, so a late wave is savage but still finishes. */
@@ -1648,7 +1649,11 @@ var UPGRADES=[
      and the sniper all start at 0 and all read it; missiles do not - they
      burst on the first thing they touch, which is the point of them. Rock
      stops every shot whatever its pierce, as it always has. */
-  {id:'pierce',name:'PIERCE',        kind:'add', vals:[1,2,3,5],    w:7}
+  {id:'pierce',name:'PIERCE',        kind:'add', vals:[1,2,3,5],    w:7},
+  /* Salvage only: never dealt at a level-up, never takes a mod slot. Each
+     part multiplies the surge drop chance, on top of the last - salvage is
+     always rare, so a part is +15%: 1% to 1.15% to 1.32%. */
+  {id:'surge', name:'SURGE CHANCE',  kind:'mult',vals:[8,15,25,40],  w:7,salvOnly:true}
 ];
 var upCurse=0,upFrame=0,upPierce=0;
 /* the cards whose numbers are a count, not a percentage */
@@ -2165,7 +2170,7 @@ function clashX(w){return Math.min(46,Math.floor(FIELD_W/laneCount(w))-3);}
    together was quietly changing what they were worth. */
 var xpFrac=0;
 function addXp(n){
-  var g=n*upXp*rushMul()+xpFrac,whole=Math.floor(g);
+  var g=n*upXp*rushMul()*xpSurgeMul()+xpFrac,whole=Math.floor(g);
   xpFrac=g-whole;
   xp+=whole;
   while(xp>=xpNeed){xp-=xpNeed;level++;xpNeed=xpForLevel(level);pendLv++;}
@@ -2304,14 +2309,14 @@ function swatchGrid(i,n,cx,top){
 /* The two columns of the customise page. Both grids start at the same height
    so the two headings line up. */
 function swatchTop(){
-  var n=Math.max(shipList().length,BULLET_THEMES.length);
+  var n=Math.max(shipList().length,FLAME_THEMES.length);
   var rows=Math.ceil(n/3),tot=rows*SW_H+(rows-1)*(SW_DY-SW_H);
   return Math.max(104,Math.round((H-56-tot)/2)+8);
 }
 function hullCX(){return Math.round(W/2-SW_SPAN/2-20);}
-function bullCX(){return Math.round(W/2+SW_SPAN/2+20);}
+function flameCX(){return Math.round(W/2+SW_SPAN/2+20);}
 function swatchRect(i){return swatchGrid(i,shipList().length,hullCX(),swatchTop());}
-function bulletRect(i){return swatchGrid(i,BULLET_THEMES.length,bullCX(),swatchTop());}
+function flameRect(i){return swatchGrid(i,FLAME_THEMES.length,flameCX(),swatchTop());}
 /* Closing settings has to go back where it came from. Returning to PLAY from
    the menu dropped the player into a live run with an empty field, and the
    wave-clear check then fired instantly and skipped them to wave 2. */
@@ -2341,7 +2346,10 @@ function pageRows(){
     return [['PROFILE',''],['SOUND',''],['GAMEPLAY',''],['BACK','']];
   /* RESUME first: it is what you want nine times out of ten when you opened
      this mid-run, and it was sitting at the bottom under the two that end it. */
-  return [['RESUME',''],['SOUND',''],['GAMEPLAY',''],['MAIN MENU',''],['RESTART RUN','']];
+  /* RETREAT ends the run on your terms: it counts, goes on the board and
+     can be a new best, exactly as dying would. MAIN MENU and RESTART RUN
+     still throw the run away. */
+  return [['RESUME',''],['SOUND',''],['GAMEPLAY',''],['MAIN MENU',''],['RETREAT',''],['RESTART RUN','']];
 }
 /* setPage 3: the switches that change how the game itself plays, and the
    stat guide underneath them - it is reachable from the main menu too, but
@@ -2444,13 +2452,14 @@ function activateRow(i){
   var label=rows[i][0];
   /* Three of these go deeper, two ask a question, and the rest come back out. */
   if(label==='PROFILE'||label==='SOUND'||label==='GAMEPLAY')sfx.open();
-  else if(label==='MAIN MENU'||label==='RESTART RUN')sfx.pick();
+  else if(label==='MAIN MENU'||label==='RESTART RUN'||label==='RETREAT')sfx.pick();
   else sfx.back();
   if(label==='PROFILE')setPage=4;
   else if(label==='SOUND')setPage=2;
   else if(label==='GAMEPLAY')setPage=3;
   else if(label==='MAIN MENU')askConfirm('menu');
   else if(label==='RESTART RUN')askConfirm('restart');
+  else if(label==='RETREAT')askConfirm('retreat');
   else closeSettings();                       /* BACK and RESUME */
 }
 function shuffle(a){
@@ -2507,7 +2516,7 @@ function cardPool(){
   for(i=0;i<loadW.length;i++)pool.push(wupCard(loadW[i]));
   for(i=0;i<UPGRADES.length;i++){
     u=UPGRADES[i];
-    if(u.off||u.kind==='once')continue;
+    if(u.off||u.kind==='once'||u.salvOnly)continue;
     owned=loadM.indexOf(u.id)>=0;
     if(!owned&&loadM.length>=MSLOTS)continue;   /* no room for another mod */
     if(owned&&modMaxed(u.id))continue;          /* would promise nothing */
@@ -2590,6 +2599,7 @@ function statStep(u,r){
     /* the first one installs it at 1.00x, the rest multiply from there */
     else if(u.id==='field'){upField=(upField>0?upField+v:1);sh=shMax();}
     else if(u.id==='frame'){upFrame=(upFrame>0?upFrame+v:1);}
+    else if(u.id==='surge')upSurge*=1+v;
     else upCritD+=v;}
   else if(u.kind==='add'){
     if(u.id==='luck')upLuck=Math.min(LUCK_FULL,upLuck+u.vals[r]);
@@ -2783,15 +2793,38 @@ function buildQueue(w,withBoss){
    batches with a lull between each.
 
    STEP_SECS is the whole escalation curve in one number: at 18s a run
-   reaches the hundredth step, where insanity opens, in half an hour. */
+   reaches the hundredth step in just under half an hour, and holds there
+   until every boss is dead - that is what opens insanity now. */
 var STEP_SECS=18,stepT=STEP_SECS;
-/* A boss is now an event on a clock rather than the tenth wave, and killing
-   one is what opens the next kind. The first comes sooner than the rest so a
-   run is not held at scouts alone for too long. */
+/* A boss is an event on the run clock rather than the tenth wave, and
+   killing one is what opens the next kind.
+   Each of the ten arrives at its own set time on the run clock, whatever is
+   going on: a colony does not hold one back, and nor does the last boss
+   still being alive - fall behind and you fight two at once. Insanity is no
+   longer a time: it opens the moment the tenth boss is dead, whenever that
+   is. Inside insanity a boss keeps coming every BOSS_INS_EVERY, and every
+   one of those is another DEVOURER. */
 /* bossSeen counts the ones SENT, which is what names the next one. Killed
    is a different number and the one worth reporting: a boss you ran away
    from is not an achievement. */
-var BOSS_FIRST=90,BOSS_EVERY=150,bossT=BOSS_FIRST,bossSeen=0,bossKills=0;
+var BOSS_TIMES=[60,150,300,450,600,750,900,1200,1500,1800],BOSS_INS_EVERY=300,
+    bossT=BOSS_INS_EVERY,bossSeen=0,bossKills=0,insPend=false;
+/* The insanity gate. The waves stop at 100 and wait there until every boss
+   is dead; the moment the last one goes, insanity opens. Its banner waits
+   for the boss's own INBOUND one to finish rather than wiping it. */
+function bossesDown(){return bossKills>=BOSS_TIMES.length;}
+function openInsanity(){
+  if(wi>=MAXWAVE)return;
+  stepUp(MAXWAVE);stepT=STEP_SECS;
+  bossT=BOSS_INS_EVERY;insPend=true;
+}
+/* seconds until the next boss, or -1 when none is coming: all ten have been
+   sent and insanity is waiting on you to finish them */
+function nextBossIn(){
+  if(bossSeen<BOSS_TIMES.length)return Math.max(0,BOSS_TIMES[bossSeen]-runT);
+  if(wi>=MAXWAVE)return Math.max(0,bossT);
+  return -1;
+}
 function bossAlive(){
   for(var i=0;i<aliens.length;i++)if(aliens[i].t.boss)return true;
   return false;
@@ -2820,7 +2853,7 @@ function colonyArm(){colonyT=COL_MIN+Math.random()*(COL_MAX-COL_MIN);}
 function startColony(){
   colony=COL_DUR;
   colonyAng=(radarAng!==null)?radarAng:Math.random()*Math.PI*2;radarAng=null;
-  banner='COLONY INCOMING';bannerT=2.4;bannerCol='#8fe9ff';   /* the wordmark blue */
+  banner='COLONY INCOMING';bannerT=2.4;bannerCol=C_COLONY;    /* flashes - see the banner */
   sfx.wave();
   /* a body of them, queued at once, so the surge has something to spend */
   var extra=buildQueue(curw,false),i;
@@ -2868,11 +2901,17 @@ function stepUp(n){
 }
 function startWave(n){
   running=true;
+  /* The roster goes back to scouts FIRST. This reset used to sit below the
+     wave being built, so a new run's opening wave - its mix and the whole
+     first queue - was dealt from whatever the LAST run had unlocked, and a
+     player who had been deep into a run met carapaces, mites and knitters
+     sixteen seconds into the next one. What a run unlocks lasts that run;
+     the only thing that carries over is the index of what you have seen. */
+  bossT=BOSS_INS_EVERY;bossSeen=0;bossKills=0;insPend=false;
+  unlocked=1;unlockAt={scout:0};unlockT=0;
   wi=n;curw=waveDef(wi);var w=curw;
   queue=buildQueue(w,false);conc=openConc(w.conc);gap=w.gap*OPEN_GAP;spawnT=1.1;blockT=0;
   stepT=STEP_SECS;colony=0;colonyArm();
-  bossT=BOSS_FIRST;bossSeen=0;bossKills=0;
-  unlocked=1;unlockAt={scout:0};unlockT=0;
 
   mplan=meteorPlan(wi);mT=mplan?2.2:0;
   MUS.bpm=Math.min(190,104+wi*2.2);      /* 104 at wave 1, capped at 190 */
@@ -2931,7 +2970,10 @@ function reset(){
   botEx=null;botExT=-99;botRA=null;botRT=-99;botStk.t=-99;botStk.until=-1;botStk.last=-99;
   stick.on=false;stick.id=null;wTipPin=null;
   upPick=0;upThrust=0;upHull=1;upField=0;sh=0;shRe=0;
-  startWave(0);state=PLAY;MUS.start();testRun=false;probed=false;startedAt=1;confirmAct='';
+  /* the insanity mix is frozen from the roster the first time it is needed -
+     per run, not per page, or a later run would inherit an earlier one's */
+  _insW=null;
+  startWave(0);state=PLAY;MUS.start();testRun=false;probed=false;startedAt=1;confirmAct='';retreated=false;
   autoPlay=false;    /* set again straight after, by the one caller that wants it */
 }
 
@@ -3169,7 +3211,7 @@ var ITEMS=[
    txt:'EVERY WEAPON DOES 10% MORE DAMAGE.',more:'EACH ONE YOU OWN: ANOTHER 10%.',
    art:{pal:{U:'#ffd29a',T:'#e8893a',t:'#a5531c',W:'#fff2b0',Y:'#f0c84a',y:'#b48a26',Z:'#7a5a16'},
      rows:['..UT........','.UTTt...UT..','.UTTt..UTTt.','.WYYy..UTTt.','.WYYy..WYYy.','.WYYy..WYYy.','.WYYy..WYYy.','.WYYy..WYYy.','.yyyy..WYYy.','ZZZZZZ.yyyy.','......ZZZZZZ','............']}},
-  {id:'booster',   name:'BOOSTER SURGE',     r:0,
+  {id:'booster',   name:'OVERBOOST',         r:0,
    txt:'ADDS 15% TO YOUR THRUSTER, FOR A HIGHER TOP SPEED.',more:'EACH ONE YOU OWN: ANOTHER 15%, UP TO THE 100% CAP.',
    art:{pal:{W:'#eef3f8',w:'#9fb0c4',B:'#6fc0ff',b:'#1f5fbf',R:'#ff5a4a',r:'#a8281e',Y:'#fff0a0',O:'#ffb03a',F:'#ff6a1a'},
      rows:['.....Ww.....','....WWww....','....WBBw....','....WbBw....','....WWWw....','...RWWWwr...','..RRWWWwrr..','..Rr.ww.rr..','....YYOF....','....OYOF....','.....OF.....','.....F......']}},
@@ -3229,6 +3271,14 @@ var ITEMS=[
    txt:'FOR 10 SECONDS AFTER YOU KILL A BOSS, XP AND FRAGMENTS COUNT DOUBLE.',more:'EACH ONE YOU OWN: 5 SECONDS LONGER.',
    art:{pal:{W:'#e6ecf2',M:'#9aa4b2',P:'#dff4ff',p:'#4fa3ff',Y:'#ffd34d',L:'#8fe9ff'},
      rows:['..WWWWWWWW..','...MYYYYM...','L..MYYYYM...','.L..MYYM....','L....MP.....','.....MP.....','L...MPPM....','.L.MPPPPM...','L..MPPPPM...','...MppppM...','..WWWWWWWW..','............']}},
+  {id:'oversurge', name:'OVERSURGE',         r:1,
+   txt:'SURGES DROP 10% MORE OFTEN.',more:'EACH ONE YOU OWN: ANOTHER 10%, ON TOP OF THE LAST.',
+   art:{pal:{G:'#ffd34d',g:'#b8860b',A:'#4fe3ff',a:'#1f8fb0',W:'#ffffff',D:'#0a0f1c'},
+     rows:['..........W.','...GGGGG.WWW','..GDDDDDG.W.','.GDDDADDDg..','GDDDAAADDDg.','GDDAAAAADDg.','GDDDDaDDDDg.','GDDDDADDDDg.','.GDDDaDDDg..','..gDDDDDg...','...ggggg....','............']}},
+  {id:'salvzone',  name:'SALVAGE ENTHUSIAST',r:1,
+   txt:'EVERY WRECK YOU SALVAGE LEAVES A RED ZONE BEHIND. WHILE YOU ARE INSIDE ONE, YOU DEAL 50% MORE DAMAGE.',more:'EACH ONE YOU OWN: ANOTHER 50%.',
+   art:{pal:{R:'#ff4040',r:'#a81e1e',S:'#c9d1db',s:'#6a7484',Y:'#ffd34d'},
+     rows:['....rRRr....','..rR....Rr..','.r........r.','.R..ssS...R.','r..sSSsY...r','R..sSs.Ss..R','R...s.sSs..R','r...YsSSs..r','.R...Ss...R.','.r........r.','..rR....Rr..','....rRRr....']}},
   {id:'support',   name:'SUPPORT INBOUND',  r:2,
    txt:'TWO MINI SHIPS FLY AT YOUR SIDES WITH MINI MACHINE GUNS. THEY USE YOUR DAMAGE, FIRE RATE AND CRITS, BUT NEVER PIERCE.',
    more:'EACH ONE YOU OWN: TWO MORE SHIPS.',
@@ -3251,15 +3301,15 @@ var ITEMS=[
    art:{pal:{B:'#8fe9ff',b:'#3fa0d0',k:'#3a404b',L:'#d7dee8',M:'#9aa4b2',D:'#5e6775',Y:'#ffe066'},
      rows:['B..........B','.b.kkkkkk.b.','..kLLLLLMk..','B.kLMMYMMk.B','.bkLMYYMMkb.','B.kLYYYYMk.B','.bkLMMYYMkb.','B.kLMMYMMk.B','..kLLMMMDk..','.b.kkkkkk.b.','B..........B','............']}},
   {id:'attract',   name:'ATTRACTION DEVICE',r:3,
-   txt:'EVERY 6 SECONDS IT PULLS IN EVERY XP GEM ON THE MAP.',more:'EACH ONE YOU OWN: A SECOND SOONER (DOWN TO EVERY 2).',
+   txt:'EVERY 10 SECONDS IT PULLS IN EVERY XP GEM ON THE MAP.',more:'EACH ONE YOU OWN: 2 SECONDS SOONER (DOWN TO EVERY 2).',
    art:{pal:{R:'#ff4a4a',r:'#a81e1e',W:'#eef3f8',w:'#9fb0c4',B:'#8fe9ff',b:'#3fa0d0'},
      rows:['..B......B..','.b.B....B.b.','..b......b..','.WWw....WWw.','.WWw....WWw.','.RRr....RRr.','.RRr....RRr.','.RRr....RRr.','.RRRr..RRRr.','..RRRRRRRr..','...rrrrrr...','............']}},
   {id:'phoenix',   name:'PHOENIX CORE',      r:3,
-   txt:'ONCE PER RUN, WHEN YOU WOULD DIE YOU RISE AGAIN WITH HALF YOUR HULL.',more:'ONE PER RUN - IT NEVER COMES UP TWICE.',max:1,
+   txt:'WHEN YOU WOULD DIE, YOU RISE AGAIN WITH HALF YOUR HULL. EACH CORE WORKS ONCE.',more:'EACH ONE YOU OWN: ONE MORE RISE.',
    art:{pal:{R:'#e03b3b',r:'#8a1a1a',O:'#ff8a2b',Y:'#ffe066',W:'#fff6c8'},
      rows:['.....YY.....','....YWWY....','O...YWWY...O','OO..OYYO..OO','YOO.OOOO.OOY','.YOOOOOOOOY.','..YOORROOY..','...ORRRRO...','....RRRR....','...R.RR.R...','..R..rr..R..','.....r.r....']}},
   {id:'blackhole', name:'BLACK HOLE',        r:3,
-   txt:'EVERY 20 SECONDS A BLACK HOLE OPENS IN FRONT OF YOU, PULLS IN THE ALIENS AROUND IT AND CRUSHES THEM FOR 3 SECONDS.',more:'EACH ONE YOU OWN: IT OPENS 4 SECONDS SOONER.',
+   txt:'EVERY 20 SECONDS A BLACK HOLE OPENS ON THE NEAREST ALIEN, PULLS IN THE ALIENS AROUND IT AND CRUSHES THEM FOR 3 SECONDS.',more:'EACH ONE YOU OWN: 5 SECONDS SOONER (DOWN TO EVERY 5).',
    art:{pal:{K:'#000000',P:'#c86bff',p:'#6a2fa0',B:'#4fa3ff',W:'#e8d6ff'},
      rows:['....pPPp....','..pPPBWPPp..','.pPBpppPBPp.','.PBp....pPP.','pPp..KK..pPp','PBp.KKKK.pWP','PWp.KKKK.pBP','pPp..KK..pPp','.PPp....pBP.','.pPBpppBPPp.','..pPPWBPPp..','....pPPp....']}}];
 function itemsZero(){var o={};for(var i=0;i<ITEMS.length;i++)o[ITEMS[i].id]=0;return o;}
@@ -3283,10 +3333,26 @@ var ITEM_FX={
   capcell:  function(){upField=(upField>0?upField+5/FIELD_BASE:1);sh=shMax();},
   /* +10% on top of a frame, or a frame at half a fitted one's strength */
   spikes:   function(){upFrame=(upFrame>0?upFrame+0.10:0.5);},
-  /* the first pull happens the moment you have it, not six seconds later */
+  /* the first pull happens the moment you have it, not ten seconds later */
   attract:  function(){attT=1e9;}};
 /* ---- the rares ---- */
 function bountyMul(){return 1+0.25*(itemN.bounty||0);}
+/* SALVAGE ENTHUSIAST: a salvaged wreck's ring stays behind as a zone. Every
+   wreck salvaged this run counts, including the ones done before the item
+   turned up - it is the same ring the salvage filled, so you already know
+   where they are. */
+var ZONE_K=0.5;
+function zoneOn(){return (itemN.salvzone||0)>0;}
+function inZone(){
+  if(!zoneOn())return false;
+  for(var i=0;i<wrecks.length;i++){var w=wrecks[i];
+    if(w.done&&Math.abs(ship.x-w.x)<=WRECK_R&&Math.abs(ship.y-w.y)<=WRECK_R&&
+       Math.hypot(ship.x-w.x,ship.y-w.y)<=WRECK_R)return true;}
+  return false;
+}
+/* worked out once a frame in update, read by every hit */
+var zoneIn=false;
+function zoneMul(){return zoneIn?1+ZONE_K*itemN.salvzone:1;}
 var ADREN_AT=0.30;
 function adrenOn(){return (itemN.adren||0)>0&&hp>0&&hp<hpMax()*ADREN_AT;}
 function adrenMul(){return adrenOn()?1+0.15*itemN.adren:1;}
@@ -3329,19 +3395,22 @@ function drawPlateRings(){
   }
   ctx.globalAlpha=a0;
 }
+/* Bright red: a colony is a threat, and the arrow, its countdown and the
+   COLONY INCOMING banner all wear the same red so they read as one thing. */
+var C_COLONY='#ff3030';
 /* the arrow at the edge of the screen, pointing the way the colony will come */
 function drawRadar(){
   if(radarAng===null||colony>0||state!==PLAY)return;
   var cx=W/2,cy=(HUD_H+H)/2,dx=Math.cos(radarAng),dy=Math.sin(radarAng),
       m=22,hx=W/2-m,hy=(H-HUD_H)/2-m,k=Math.min(Math.abs(dx)>1e-6?hx/Math.abs(dx):1e9,Math.abs(dy)>1e-6?hy/Math.abs(dy):1e9),
-      x=cx+dx*k,y=cy+dy*k,a0=ctx.globalAlpha,pul=0.65+0.35*Math.sin(gameT*10),i,j,
+      x=cx+dx*k,y=cy+dy*k,a0=ctx.globalAlpha,pul=0.8+0.2*Math.sin(gameT*10),i,j,
       left=Math.max(0,Math.ceil(colonyT));
   ctx.globalAlpha=a0*pul;
   /* a chevron in 2px blocks, pointing out along the heading, with a dark
      edge so it reads over anything */
   var q,px,py,pass;
   for(pass=0;pass<2;pass++){
-    ctx.fillStyle=pass?'#8fe9ff':'rgba(4,8,20,0.85)';
+    ctx.fillStyle=pass?C_COLONY:'rgba(4,8,20,0.85)';
     for(q=0;q<=8;q++)for(j=-1;j<=1;j++){
       var along=q*1.0,side=q*1.1;
       for(i=-1;i<=1;i+=2){
@@ -3354,14 +3423,19 @@ function drawRadar(){
   }
   var lab='COLONY '+left,lw=txtW(lab),lx=Math.round(x-dx*26-lw/2),ly=Math.round(y-dy*26-3);
   lx=Math.max(4,Math.min(W-4-lw,lx));ly=Math.max(HUD_H+2,Math.min(H-12,ly));
-  txt(lab,lx,ly,'#8fe9ff');
-  ctx.globalAlpha=a0;
+  ctx.globalAlpha=a0;                /* the countdown stays at full red */
+  txt(lab,lx,ly,C_COLONY);
 }
 /* ---- PHOENIX CORE ---- */
-var phoenixUsed=false;
-function phoenixReady(){return (itemN.phoenix||0)>0&&!phoenixUsed;}
+/* One rise per core, and as many cores as the shards give you. They used to
+   be one per run; now each copy is another life, spent in turn. */
+var phoenixSpent=0;
+function phoenixReady(){return (itemN.phoenix||0)>phoenixSpent;}
+function phoenixLeft(){return Math.max(0,(itemN.phoenix||0)-phoenixSpent);}
+/* every core you hold has already brought you back */
+function phoenixAllSpent(){return (itemN.phoenix||0)>0&&phoenixSpent>=itemN.phoenix;}
 function phoenixRise(){
-  phoenixUsed=true;
+  phoenixSpent++;
   hp=Math.ceil(hpMax()/2);
   invT=Math.max(invT,3);
   pushAliensBack();
@@ -3374,10 +3448,19 @@ function phoenixRise(){
 }
 /* ---- BLACK HOLE ---- */
 var holes=[],holeT=0,HOLE_DUR=3,HOLE_R=170,HOLE_CORE=26,HOLE_AHEAD=120,HOLE_IN=0.35;
-function holeGap(){return Math.max(8,20-4*Math.max(0,(itemN.blackhole||0)-1));}
+/* 20, 15, 10, then 5 - the fourth copy is the last that helps */
+function holeGap(){return Math.max(5,20-5*Math.max(0,(itemN.blackhole||0)-1));}
 var holeSnd=safeAudio(function(){beep(70,0.9,0.08,'sawtooth',30);burstNoise(0.6,0.06,300,60,0,'lowpass');});
+/* On the nearest alien, so it lands in the middle of something rather than
+   on empty space ahead of you. With nothing out there at all it still opens
+   in front of you, as it used to. */
 function openHole(){
-  var x=clampMap(ship.x+Math.cos(head)*HOLE_AHEAD,30),y=clampMap(ship.y+Math.sin(head)*HOLE_AHEAD,30);
+  var x,y,i,a,d,bd=1e18,tg=null;
+  for(i=0;i<aliens.length;i++){a=aliens[i];
+    d=(a.x-ship.x)*(a.x-ship.x)+(a.y+a.t.h/2-ship.y)*(a.y+a.t.h/2-ship.y);
+    if(d<bd){bd=d;tg=a;}}
+  if(tg){x=clampMap(tg.x,30);y=clampMap(tg.y+tg.t.h/2,30);}
+  else{x=clampMap(ship.x+Math.cos(head)*HOLE_AHEAD,30);y=clampMap(ship.y+Math.sin(head)*HOLE_AHEAD,30);}
   holes.push({x:x,y:y,t:0,spin:Math.random()*6});holeSnd();shake=Math.max(shake,3);holesN++;
 }
 var holesN=0;
@@ -3454,17 +3537,19 @@ function itemsOwned(){return ITEMS.filter(function(it){return itemN[it.id]>0;});
 function itemById(id){for(var i=0;i<ITEMS.length;i++)if(ITEMS[i].id===id)return ITEMS[i];return null;}
 function salvRate(){return 1+0.10*itemN.salvtool;}
 function fragMult(){return 1+0.15*itemN.fragmentor;}
-function attractGap(){return Math.max(2,6-(itemN.attract-1));}
+/* 10, 8, 6, 4, then 2 - the fifth copy is the last that helps */
+function attractGap(){return Math.max(2,10-2*(itemN.attract-1));}
 function itemsReset(){
   frags=0;fragsTot=0;shardNeed=SHARD_FIRST;shardsGot=0;shardQ=0;fragBump=0;
-  itemN=itemsZero();rushT=0;shardBonus=false;shardLucky=false;radarAng=null;booms=[];plateRings=[];phoenixUsed=false;holes=[];holeT=0;
+  itemN=itemsZero();rushT=0;shardBonus=false;shardLucky=false;radarAng=null;booms=[];plateRings=[];phoenixSpent=0;holes=[];holeT=0;
   escorts=[];attT=0;attRings=[];shardItem=null;
   banished={};banishLeft=BANISH_MAX;banishAsk=false;
+  surgeReset();itemsOpen=false;zoneIn=false;
 }
 /* paid on the kill. Kept as a fraction so the FRAGMENTOR's 15% is never
    rounded away on a one-fragment scout; the counter shows whole ones. */
 function gainFrags(t){
-  var v=(t.boss?FRAG_BOSS:(FRAG[t.key]||1))*fragMult()*rushMul();
+  var v=(t.boss?FRAG_BOSS:(FRAG[t.key]||1))*fragMult()*rushMul()*fragSurgeMul();
   frags+=v;fragsTot+=v;fragBump=0.18;
   while(frags>=shardNeed){
     frags-=shardNeed;shardQ++;
@@ -3699,7 +3784,7 @@ function drawItemIcon(it,x,y,k){
     ctx.fillStyle=A.pal[ch];ctx.fillRect(x+q*k,y+r*k,k,k);}
 }
 /* The mods' pictures: nine by nine, one colour - the mod's own. */
-var MOD_ICON={'fire': ['...###...', '....#....', '..#####..', '.#..#..#.', '#...#...#', '#...##..#', '#.......#', '.#.....#.', '..#####..'], 'dmg': ['....#....', '...###...', '...###...', '...###...', '...###...', '...###...', '.#######.', '....#....', '...###...'], 'luck': ['#########', '#.......#', '#.#...#.#', '#.......#', '#...#...#', '#.......#', '#.#...#.#', '#.......#', '#########'], 'crit': ['..#####..', '.#.....#.', '#..###..#', '#.#...#.#', '#.#.#.#.#', '#.#...#.#', '#..###..#', '.#.....#.', '..#####..'], 'critd': ['.....###.', '....###..', '...###...', '..######.', '....###..', '...###...', '..##.....', '.##......', '.#.......'], 'xp': ['.........', '..#####..', '.##.#.##.', '#########', '.#######.', '..#####..', '...###...', '....#....', '.........'], 'pick': ['.........', '.........', '.#.....#.', '..#...#..', '###.#.###', '..#...#..', '.#.....#.', '.........', '.........'], 'thrust': ['....#....', '...##....', '...###...', '..####.#.', '..#####..', '.###.###.', '.##...##.', '.##...##.', '..#####..'], 'hull': ['.........', '.##...##.', '####.####', '#########', '#########', '.#######.', '..#####..', '...###...', '....#....'], 'field': ['#########', '#.......#', '#.......#', '#.......#', '#.......#', '.#.....#.', '..#...#..', '...#.#...', '....#....'], 'curse': ['..#####..', '.#######.', '##..#..##', '##..#..##', '#########', '.###.###.', '..#####..', '..#.#.#..', '.........'], 'frame': ['#...#...#', '.#..#..#.', '..#####..', '.##...##.', '###...###', '.##...##.', '..#####..', '.#..#..#.', '#...#...#'], 'pierce': ['...#.....', '...#.....', '...#..#..', '...#...#.', '#########', '...#...#.', '...#..#..', '...#.....', '...#.....']};
+var MOD_ICON={'fire': ['...###...', '....#....', '..#####..', '.#..#..#.', '#...#...#', '#...##..#', '#.......#', '.#.....#.', '..#####..'], 'dmg': ['....#....', '...###...', '...###...', '...###...', '...###...', '...###...', '.#######.', '....#....', '...###...'], 'luck': ['#########', '#.......#', '#.#...#.#', '#.......#', '#...#...#', '#.......#', '#.#...#.#', '#.......#', '#########'], 'crit': ['..#####..', '.#.....#.', '#..###..#', '#.#...#.#', '#.#.#.#.#', '#.#...#.#', '#..###..#', '.#.....#.', '..#####..'], 'critd': ['.....###.', '....###..', '...###...', '..######.', '....###..', '...###...', '..##.....', '.##......', '.#.......'], 'xp': ['.........', '..#####..', '.##.#.##.', '#########', '.#######.', '..#####..', '...###...', '....#....', '.........'], 'pick': ['.........', '.........', '.#.....#.', '..#...#..', '###.#.###', '..#...#..', '.#.....#.', '.........', '.........'], 'thrust': ['....#....', '...##....', '...###...', '..####.#.', '..#####..', '.###.###.', '.##...##.', '.##...##.', '..#####..'], 'hull': ['.........', '.##...##.', '####.####', '#########', '#########', '.#######.', '..#####..', '...###...', '....#....'], 'field': ['#########', '#.......#', '#.......#', '#.......#', '#.......#', '.#.....#.', '..#...#..', '...#.#...', '....#....'], 'curse': ['..#####..', '.#######.', '##..#..##', '##..#..##', '#########', '.###.###.', '..#####..', '..#.#.#..', '.........'], 'frame': ['#...#...#', '.#..#..#.', '..#####..', '.##...##.', '###...###', '.##...##.', '..#####..', '.#..#..#.', '#...#...#'], 'pierce': ['...#.....', '...#.....', '...#..#..', '...#...#.', '#########', '...#...#.', '...#..#..', '...#.....', '...#.....'], 'surge': ['..#####..', '.#.....#.', '#...#...#', '#..###..#', '#.#.#.#.#', '#...#...#', '#...#...#', '.#.....#.', '..#####..']};
 function drawModIcon(id,x,y,k,col){if(MOD_ICON[id])drawIconK(MOD_ICON[id],x,y,col||upColour(id),k);}
 function drawIconK(icon,x,y,col,k){
   ctx.fillStyle=col;
@@ -3722,7 +3807,7 @@ function escSprite(){
 }
 function updateEscorts(dt){
   var n=2*itemN.support,i,e,hd=headDrawn(),fx=Math.cos(hd),fy=Math.sin(hd),rx=-fy,ry=fx,
-      tx,ty,k=Math.min(1,dt*14),tg=null,gap=1/(FIRE_RATE*upFire*adrenMul());
+      tx,ty,k=Math.min(1,dt*14),tg=null,gap=1/(FIRE_RATE*upFire*fireMul());
   while(escorts.length<n){
     i=escorts.length;
     escorts.push({side:i%2?1:-1,rank:Math.floor(i/2),x:ship.x,y:ship.y,t:Math.random()*gap,ang:hd});
@@ -3762,18 +3847,345 @@ function updateAttract(dt){
   if(attT<attractGap())return;
   attT=0;
   for(i=0;i<gems.length;i++)gems[i].vac=true;
-  attRings.push({t:0});
+  gravPulse();                      /* the same pull the ATTRACTION SURGE shows */
 }
-function drawAttract(){
-  for(var i=0;i<attRings.length;i++){
-    var k=attRings[i].t/0.6,rad=12+k*260,n=Math.round(rad*1.6),j,an;
-    ctx.globalAlpha=Math.max(0,1-k)*0.8;ctx.fillStyle=C_XP;
-    for(j=0;j<n;j++){an=j/n*Math.PI*2;
-      ctx.fillRect(Math.round(ship.x+Math.cos(an)*rad),Math.round(ship.y+Math.sin(an)*rad),1,1);}
+function drawAttract(){drawGravFx();}
+
+/* ================= SURGES =================
+   Power-ups that drop from kills. One kill in a hundred drops one - every
+   alien alike, boss or mite - and once a drop happens every kind is equally
+   likely. Fly over it to take it. They are never thrown away, like the gems,
+   so one left behind is still there when you come back for it.
+   Each is a capsule with its own picture, and none of the pictures is used
+   by anything else in the game, even where the idea is close: the ATTRACTION
+   DEVICE is a magnet, the surge is four arrows falling inward. */
+var SURGE_BASE=0.01,SURGE_T=15,SURGE_INV_T=10,SURGE_PICK=16;
+var SURGES=[
+  {id:'attract',name:'ATTRACTION SURGE',     col:'#b48cff',hi:'#efe4ff',rows:['...M...M...','....M.M....','.....M.....','M.........M','.M..LLL..M.','..M.LLL.M..','.M..LLL..M.','M.........M','.....M.....','....M.M....','...M...M...']},
+  {id:'xp',     name:'XP SURGE',             col:'#19d0c8',hi:'#c8fff8',rows:['.....M.....','....M.M....','...M...M...','..M..L..M..','.M..LLL..M.','M..LLLLL..M','.M..LLL..M.','..M..L..M..','...M...M...','....M.M....','.....M.....']},
+  {id:'frag',   name:'FRAGMENT SURGE',       col:'#9fd8ff',hi:'#ffffff',rows:['..L........','.LLM.......','.LLM....L..','.LLM...LLM.','.LLM...LLM.','.LLM...LLM.','.LLM...LLM.','.LLM...LLM.','..M....LLM.','........M..','...........']},
+  {id:'attack', name:'ATTACK SURGE',         col:'#ff4040',hi:'#ffc0b0',rows:['.....L.....','....LML....','....LML....','....LML....','....LML....','....LML....','.MMMMMMMMM.','..M.MLM.M..','....MLM....','....MMM....','.....M.....']},
+  {id:'repair', name:'HULL REPAIR SURGE',    col:'#4fdc5a',hi:'#d4ffd4',rows:['...MMMMM...','...MLLLM...','...MLLLM...','MMMMLLLMMMM','MLLLLLLLLLM','MLLLLLLLLLM','MLLLLLLLLLM','MMMMLLLMMMM','...MLLLM...','...MLLLM...','...MMMMM...']},
+  {id:'inv',    name:'INVULNERABILITY SURGE',col:'#a9b4c4',hi:'#ffffff',rows:['.....M.....','.....M.....','....MLM....','MMMMMLMMMMM','.MLLLLLLLM.','..MLLLLLM..','...MLLLM...','..MLLMLLM..','..MLM.MLM..','.MM.....MM.','.M.......M.']},
+  {id:'boost',  name:'BOOSTER SURGE',        col:'#ff8a2b',hi:'#ffe066',rows:['.....L.....','....LML....','...LM.ML...','..LM...ML..','.....M.....','....MLM....','...ML.LM...','..ML...LM..','.....M.....','....MLM....','...M...M...']}
+];
+/* sT: seconds left on each timed surge. HULL REPAIR has no clock - it runs
+   until the hull is full or something hits you. upSurge is the SURGE CHANCE
+   salvage parts, multiplied together. */
+var surges=[],sT={xp:0,frag:0,attack:0,boost:0,inv:0},repairOn=false,repairT=0,
+    upSurge=1,gravFx=[],surgeTxt=[],invPh=0;
+function surgeReset(){
+  recordT=0;recordShown=false;
+  surges=[];sT={xp:0,frag:0,attack:0,boost:0,inv:0};repairOn=false;repairT=0;
+  upSurge=1;gravFx=[];surgeTxt=[];invPh=0;
+}
+function surgeById(id){for(var i=0;i<SURGES.length;i++)if(SURGES[i].id===id)return SURGES[i];return null;}
+/* 1%, then OVERSURGE and the SURGE CHANCE parts each multiply it: one
+   OVERSURGE is 1.1%, two are 1.21%. */
+function surgeChance(){return SURGE_BASE*Math.pow(1.1,itemN.oversurge||0)*upSurge;}
+function surgeRoll(x,y){
+  if(Math.random()<surgeChance())dropSurge(SURGES[Math.floor(Math.random()*SURGES.length)].id,x,y);
+}
+function dropSurge(id,x,y){surges.push({id:id,x:x,y:y,t:Math.random()*6});}
+function xpSurgeMul(){return sT.xp>0?2:1;}
+function fragSurgeMul(){return sT.frag>0?2:1;}
+function atkMul(){return sT.attack>0?1.5:1;}
+function boostMul(){return sT.boost>0?1.5:1;}
+function surgeInv(){return sT.inv>0;}
+/* fire rate from everything that is not a card: ADRENALINE and ATTACK SURGE */
+function fireMul(){return adrenMul()*atkMul();}
+function gravPulse(){gravFx.push({t:0});if(gravFx.length>4)gravFx.shift();}
+function gainSurge(id){
+  var s=surgeById(id),i;if(!s)return;
+  if(id==='attract'){for(i=0;i<gems.length;i++)gems[i].vac=true;gravPulse();}
+  else if(id==='repair'){
+    /* Half the hull at once, whatever you are on, then one a second until
+       full. It ends at full, or the moment anything hits you. */
+    hp=Math.min(hpMax(),hp+hpMax()*0.5);
+    repairOn=hp<hpMax();repairT=1;
+    healPop(ship.x,ship.y,16,16);
+  }
+  else if(id==='inv'){sT.inv=SURGE_INV_T;invPh=0;}
+  else sT[id]=SURGE_T;               /* another of the same starts it over */
+  surgeTxt.push({s:s.name,c:s.col,t:0});if(surgeTxt.length>4)surgeTxt.shift();
+  sfx.lifeGain();
+}
+/* ---- NEW RECORD ----
+   The moment a run passes your best, it says so, there and then, rather
+   than only on the screen after you die. Once a run, only on runs that
+   count for the board (not the AI, demo runs or Dev Mode), and never on
+   your first run, when there is no record yet to beat. */
+var recordT=0,recordShown=false,RECORD_T=3.4,recordWas=0;
+function recordCheck(){
+  if(recordShown||!(best>0)||kills<=best)return;
+  if(testRun||probed||devMode||autoPlay)return;
+  recordShown=true;recordT=RECORD_T;recordWas=best;
+  sfx.win();
+}
+function drawRecord(){
+  if(recordT<=0||state!==PLAY)return;
+  var t=RECORD_T-recordT,a0=ctx.globalAlpha,
+      a=Math.min(1,t/0.2)*Math.min(1,recordT/0.6),
+      k=t<0.12?3:2,cy=40,st='NEW RECORD!',w=txtBigW(st,k),i,an,r;
+  ctx.globalAlpha=a0*a;
+  /* sparks thrown off it as it lands */
+  if(t<1.2){
+    for(i=0;i<18;i++){an=i/18*Math.PI*2;r=20+t*90;
+      ctx.fillStyle=i%3?C_GOLD:'#ffffff';ctx.globalAlpha=a0*a*Math.max(0,1-t/1.2);
+      ctx.fillRect(Math.round(W/2+Math.cos(an)*r*1.6)-1,Math.round(cy+7+Math.sin(an)*r*0.5)-1,2,2);}
+    ctx.globalAlpha=a0*a;
+  }
+  txtBig(st,W/2,cy-(k===3?3:0),(Math.floor(gameT*8)%2)?C_GOLD:'#fff3c4',k);
+  rainbowBar(Math.round(W/2-w/2),cy+17,Math.round(w),2,300);
+  txt('PAST YOUR BEST OF '+String(recordWas).replace(/\B(?=(\d{3})+(?!\d))/g,',')+' KILLS',W/2,cy+24,'#ffe9a8',true);
+  ctx.globalAlpha=a0;
+}
+/* a hit that got through ends HULL REPAIR */
+function surgeHurt(){repairOn=false;}
+function updateSurges(dt){
+  var k,i,d;
+  for(k in sT)if(sT[k]>0)sT[k]=Math.max(0,sT[k]-dt);
+  if(recordT>0)recordT=Math.max(0,recordT-dt);
+  /* the grey flashes faster and faster over the last three seconds */
+  if(sT.inv>0)invPh+=dt*(sT.inv>3?2.5:2.5+(3-sT.inv)*4);
+  if(repairOn){
+    if(hp>=hpMax())repairOn=false;
+    else{
+      repairT-=dt;
+      if(repairT<=0){repairT+=1;hp=Math.min(hpMax(),hp+1);healPop(ship.x,ship.y,16,16);
+        if(hp>=hpMax())repairOn=false;}
+    }
+  }
+  if(respawnT<=0)for(i=surges.length-1;i>=0;i--){
+    d=surges[i];
+    if(Math.hypot(d.x-ship.x,d.y-ship.y)<SURGE_PICK){surges.splice(i,1);gainSurge(d.id);}
+  }
+  for(i=0;i<surges.length;i++)surges[i].t+=dt;
+  for(i=gravFx.length-1;i>=0;i--){gravFx[i].t+=dt;if(gravFx[i].t>=GRAV_T)gravFx.splice(i,1);}
+  for(i=surgeTxt.length-1;i>=0;i--){surgeTxt[i].t+=dt;if(surgeTxt[i].t>=1.6)surgeTxt.splice(i,1);}
+}
+/* The capsule: an octagon in the surge's colour round its picture. Built
+   once per kind. */
+var SURGE_IMG={};
+function surgeImg(s){
+  if(SURGE_IMG[s.id])return SURGE_IMG[s.id];
+  var c=document.createElement('canvas'),g,x,y,ax,ay,ch;
+  c.width=17;c.height=17;g=c.getContext('2d');
+  for(y=0;y<17;y++)for(x=0;x<17;x++){
+    ax=Math.min(x,16-x);ay=Math.min(y,16-y);if(ax+ay<3)continue;
+    g.fillStyle=(ax===0||ay===0||ax+ay===3)?s.col:'#0a0f1c';g.fillRect(x,y,1,1);
+  }
+  for(y=0;y<11;y++)for(x=0;x<11;x++){
+    ch=s.rows[y].charAt(x);if(ch==='.')continue;
+    g.fillStyle=ch==='L'?s.hi:s.col;g.fillRect(x+3,y+3,1,1);
+  }
+  return SURGE_IMG[s.id]=c;
+}
+/* On the field: the capsule bobbing, with a turning ring of light round it
+   so it reads as something to go and get, not another gem. */
+function drawSurgeDrops(){
+  for(var i=0;i<surges.length;i++){
+    var d=surges[i],s=surgeById(d.id);if(!s)continue;
+    if(Math.abs(d.x-cam.x)>W/2+16||Math.abs(d.y-cam.y)>H/2+16)continue;
+    var x=Math.round(d.x),y=Math.round(d.y)+Math.round(Math.sin(d.t*3)*1.5),
+        p=0.5+0.5*Math.sin(d.t*5),r=11+p*2,n=26,k,an;
+    ctx.fillStyle=s.col;ctx.globalAlpha=0.25+0.4*p;
+    for(k=0;k<n;k++){an=k/n*Math.PI*2+d.t*0.8;
+      ctx.fillRect(Math.round(x+Math.cos(an)*r),Math.round(y+Math.sin(an)*r),1,1);}
+    ctx.globalAlpha=1;
+    ctx.drawImage(surgeImg(s),x-8,y-8);
+  }
+}
+/* What you just picked up, drifting down off the ship. */
+function drawSurgeTxt(){
+  for(var i=0;i<surgeTxt.length;i++){
+    var t=surgeTxt[i],a=t.t<1.1?1:Math.max(0,1-(t.t-1.1)/0.5);
+    ctx.globalAlpha=a;
+    /* under the ship: above it is where NEW SIGHTING goes */
+    txt(t.s,Math.round(ship.x),Math.round(ship.y+22+t.t*8+(surgeTxt.length-1-i)*10),t.c,true);
   }
   ctx.globalAlpha=1;
 }
+/* ---- the pull: gravity falling in on the ship ----
+   Three rings collapse onto the ship one after another, with specks
+   spiralling in behind them, as if everything nearby were falling into it.
+   The ATTRACTION SURGE and every pull of the ATTRACTION DEVICE both use it. */
+var GRAV_T=0.8,GRAV_COL='#b48cff',GRAV_HI='#efe4ff';
+function drawGravFx(){
+  for(var i=0;i<gravFx.length;i++){
+    var t=gravFx[i].t,j,k,n,r,an,u;
+    for(j=0;j<3;j++){
+      u=(t-j*0.12)/0.55;if(u<0||u>1)continue;
+      r=6+(1-u)*(1-u)*90;n=Math.max(10,Math.round(r*0.8));
+      ctx.globalAlpha=Math.min(1,u*4)*(1-u*0.5)*0.85;
+      ctx.fillStyle=j===0?GRAV_HI:GRAV_COL;
+      for(k=0;k<n;k++){an=k/n*Math.PI*2+u*2.4+j;
+        ctx.fillRect(Math.round(ship.x+Math.cos(an)*r),Math.round(ship.y+Math.sin(an)*r),1,1);}
+    }
+    for(k=0;k<22;k++){
+      u=(t-(k%5)*0.05)/0.7;if(u<0||u>1)continue;
+      r=5+Math.pow(1-u,1.6)*115;an=k/22*Math.PI*2+u*3.4;
+      ctx.globalAlpha=0.25+0.75*(1-u);ctx.fillStyle=k%3?GRAV_COL:GRAV_HI;
+      ctx.fillRect(Math.round(ship.x+Math.cos(an)*r)-1,Math.round(ship.y+Math.sin(an)*r)-1,2,2);
+    }
+  }
+  ctx.globalAlpha=1;
+}
+/* A one-colour copy of a picture, made once per picture and colour - what
+   the glows are drawn with. */
+function tintOf(img,col){
+  var m=img.__tint||(img.__tint={});
+  if(m[col])return m[col];
+  var c=document.createElement('canvas'),g;c.width=img.width;c.height=img.height;
+  g=c.getContext('2d');g.drawImage(img,0,0);
+  g.globalCompositeOperation='source-in';g.fillStyle=col;g.fillRect(0,0,c.width,c.height);
+  return m[col]=c;
+}
+/* An outline glow d pixels out. 'full' takes the corners as well - the ship
+   gets them, the aliens (there can be eighty of them) only the four sides. */
+function glowAt(img,x,y,col,a,d,full){
+  var t=tintOf(img,col),a0=ctx.globalAlpha;
+  ctx.globalAlpha=a0*a;
+  ctx.drawImage(t,x-d,y);ctx.drawImage(t,x+d,y);ctx.drawImage(t,x,y-d);ctx.drawImage(t,x,y+d);
+  if(full){ctx.drawImage(t,x-d,y-d);ctx.drawImage(t,x+d,y-d);ctx.drawImage(t,x-d,y+d);ctx.drawImage(t,x+d,y+d);}
+  ctx.globalAlpha=a0;
+}
+/* The ship's glow: red flashing while ATTACK runs, green while the hull is
+   being repaired, dark grey flashing while untouchable. One glow at a time -
+   stacked rings round a ship this size turn it into a blob - so two take
+   turns, and the grey keeps its own rhythm: its light flashes always show,
+   getting faster over the last three seconds, with whatever else is running
+   in the gaps between them. */
+function shipGlow(){
+  var o=[];
+  if(sT.attack>0)o.push(['#ff3030',0.4+0.6*Math.abs(Math.sin(gameT*7))]);
+  if(repairOn)o.push(['#4fdc5a',0.6+0.3*Math.sin(gameT*5)]);
+  if(sT.inv>0){
+    if((invPh%1)<0.5)return ['#c2cad6',0.95];
+    return o.length?o[Math.floor(gameT*2.5)%o.length]:['#3e444f',0.95];
+  }
+  return o.length?o[Math.floor(gameT*2.5)%o.length]:null;
+}
+function drawShipGlows(px,py){
+  var gl=shipGlow();if(!gl)return;
+  var f=rotorAt(HULL,head);if(!f)return;
+  var x=px-Math.floor(f.width/2),y=py-Math.floor(f.height/2);
+  glowAt(f,x,y,gl[0],gl[1],1,true);
+  glowAt(f,x,y,gl[0],gl[1]*0.45,2,true);
+}
+/* the hot engine housing for BOOSTER SURGE: 0 cold, 1 and 2 the two frames
+   of the flicker */
+function hullHot(){return (typeof sT!=='undefined'&&sT&&sT.boost>0)?1+(Math.floor(gameT*6)%2):0;}
 
+/* ================= the items page =================
+   Tap the items under your mods (or press I) and every item you hold opens
+   in the middle of the screen, rarest first, with what the one you pick does
+   and how many you have. The stats stay down the left and your guns and mods
+   down the right, as they are on the cards and the pause screen. It opens
+   over a paused run: from play under Tab it pauses first. */
+var itemsOpen=false,itemSel=0,ITP_T=34,ITP_G=6,itpHX=-1,itpHY=-1;
+function itemsPageArea(){
+  var x0=LB_PAD+READ_W+14,x1=W-LB_PAD-READ_W-14;
+  return {x:x0,y:36,w:x1-x0,h:H-36-40};
+}
+function itemsSorted(){
+  return itemsOwned().slice().sort(function(a,b){return (b.r-a.r)||(ITEMS.indexOf(a)-ITEMS.indexOf(b));});
+}
+function itemPageCols(){var A=itemsPageArea();return Math.max(1,Math.floor((A.w+ITP_G)/(ITP_T+ITP_G)));}
+function itemTileRect(i){
+  var A=itemsPageArea(),cols=itemPageCols(),rw=cols*(ITP_T+ITP_G)-ITP_G,x=A.x+Math.round((A.w-rw)/2);
+  return {x:x+(i%cols)*(ITP_T+ITP_G),y:A.y+24+Math.floor(i/cols)*(ITP_T+ITP_G),w:ITP_T,h:ITP_T};
+}
+function itemsBackRect(){var A=itemsPageArea(),w=Math.min(212,A.w);return {x:Math.round(W/2-w/2),y:H-34,w:w,h:22};}
+function itemsPageCan(){return panesShown()||state===LEVELUP||state===SALV||(state===SETTINGS&&setShowsRun()&&setPage===0)||(state===PLAY&&!autoPlay);}
+function openItemsPage(){
+  if(state===PLAY)openSettings();          /* from play it pauses first */
+  else sfx.open();
+  itemsOpen=true;itemSel=0;wTipPin=null;
+}
+function closeItemsPage(){
+  itemsOpen=false;sfx.back();
+  /* the tap that closed it must not land on a card or a part behind it */
+  if(state===LEVELUP)lvlLock=LVL_LOCK;
+  if(state===SALV)salvLock=LVL_LOCK;
+}
+function itemsPageTap(mx,my){
+  var L=itemsSorted(),i;
+  if(inRect(itemsBackRect(),mx,my)){pressed(itemsBackRect());closeItemsPage();return;}
+  for(i=0;i<L.length;i++)if(inRect(itemTileRect(i),mx,my)){itemSel=i;sfx.pick();return;}
+}
+function itemsPageKey(k){
+  var n=itemsSorted().length,c=itemPageCols();
+  if(k==='escape'||k==='i'||k==='backspace'||k==='p'){closeItemsPage();return;}
+  if(!n)return;
+  if(k==='arrowright'||k==='d')itemSel=(itemSel+1)%n;
+  else if(k==='arrowleft'||k==='a')itemSel=(itemSel+n-1)%n;
+  else if(k==='arrowdown'||k==='s')itemSel=Math.min(n-1,itemSel+c);
+  else if(k==='arrowup'||k==='w')itemSel=Math.max(0,itemSel-c);
+}
+function drawItemsPage(){
+  if(!itemsOpen)return;
+  var A=itemsPageArea(),L=itemsSorted(),i,r,it,n,col,sel,y,k;
+  /* the middle cleared, the columns either side left exactly as they were */
+  ctx.fillStyle='#05040c';ctx.fillRect(A.x-8,A.y-6,A.w+16,H-A.y+6-5);   /* the XP bar along the bottom stays */
+  txtBig('ITEMS',W/2,A.y,'#ffe066',2);
+  if(!L.length){
+    txt('NO ITEMS YET',W/2,A.y+40,'#9fb4cf',true);
+    var el=wrapPlain('KILLS GIVE FRAGMENTS. ENOUGH OF THEM MAKE A SHARD, AND A SHARD OPENS ON AN ITEM.',A.w-20);
+    for(k=0;k<el.length;k++)txt(el[k],W/2,A.y+56+k*10,'#55708f',true);
+  }
+  if(itemSel>=L.length)itemSel=Math.max(0,L.length-1);
+  /* pointing picks - but only when the pointer has moved, or a mouse left
+     resting on a tile would undo every arrow key */
+  if(hasMouse()&&(hovX!==itpHX||hovY!==itpHY)){
+    itpHX=hovX;itpHY=hovY;
+    for(i=0;i<L.length;i++)if(inRect(itemTileRect(i),hovX,hovY)){itemSel=i;break;}
+  }
+  for(i=0;i<L.length;i++){
+    it=L[i];r=itemTileRect(i);col=RARITY[it.r].col;sel=(i===itemSel);n=itemN[it.id];
+    loFrame(r,sel?'#ffe066':col,sel?'#16233c':'#0a0f1c');
+    if(sel){ctx.fillStyle='#ffe066';ctx.fillRect(r.x-1,r.y-1,r.w+2,1);ctx.fillRect(r.x-1,r.y+r.h,r.w+2,1);
+      ctx.fillRect(r.x-1,r.y,1,r.h);ctx.fillRect(r.x+r.w,r.y,1,r.h);}
+    var spent=(it.id==='phoenix'&&phoenixAllSpent());
+    if(spent)ctx.globalAlpha=0.35;
+    drawItemIcon(it,r.x+Math.round((r.w-24)/2),r.y+Math.round((r.h-24)/2),2);
+    ctx.globalAlpha=1;
+    if(n>1){var ns=String(n);ctx.fillStyle='#0a0f1c';ctx.fillRect(r.x+r.w-txtW(ns)-4,r.y+r.h-10,txtW(ns)+3,9);
+      txt(ns,r.x+r.w-txtW(ns)-2,r.y+r.h-9,'#ffffff');}
+  }
+  /* what the picked one does */
+  it=L[itemSel];
+  if(it){
+    var rows=Math.ceil(L.length/itemPageCols()),dy=A.y+24+rows*(ITP_T+ITP_G)+6,
+        dx=A.x+4,dw=A.w-8,tw0=dw-66,
+        nl=wrapPlain(it.txt,tw0).length+wrapPlain(it.more,tw0).length+((it.id==='phoenix'&&phoenixSpent>0)?1:0),
+        bot=Math.min(itemsBackRect().y-8,dy+Math.max(56,8+24+nl*10+6+8));
+    col=RARITY[it.r].col;n=itemN[it.id];
+    panel({x:dx,y:dy,w:dw,h:bot-dy},col,'#070910');
+    ctx.fillStyle=col;ctx.fillRect(dx,dy,3,bot-dy);
+    ctx.fillStyle='#0a0f1c';ctx.fillRect(dx+10,dy+8,40,40);
+    drawItemIcon(it,dx+12,dy+10,3);
+    var tx=dx+58,tw=dw-66;y=dy+8;
+    txt(it.name,tx,y,col);y+=11;
+    txt(RARITY[it.r].k+' ITEM  -  YOU HAVE '+n,tx,y,'#55708f');y+=13;
+    var la=wrapPlain(it.txt,tw),lb=wrapPlain(it.more,tw);
+    for(k=0;k<la.length;k++){txt(la[k],tx,y,'#e6eefb');y+=10;}
+    y+=3;for(k=0;k<lb.length;k++){txt(lb[k],tx,y,'#9fb4cf');y+=10;}
+    if(it.id==='phoenix'&&phoenixSpent>0){y+=3;
+      txt(phoenixAllSpent()?(n>1?'ALL SPENT - THEY HAVE ALL BROUGHT YOU BACK':'SPENT - IT HAS ALREADY BROUGHT YOU BACK'):
+          (phoenixSpent+' SPENT  -  '+phoenixLeft()+' STILL READY'),tx,y,'#ff8a2b');}
+  }
+  /* what this run has banished, if anything */
+  var bl=Object.keys(banished);
+  if(bl.length){
+    var bt='BANISHED: '+bl.map(function(id){var b=itemById(id);return b?b.name:id;}).join(', ');
+    var bw=wrapPlain(bt,A.w);
+    for(k=0;k<bw.length;k++)txt(bw[k],W/2,itemsBackRect().y-6-(bw.length-k)*10+2,'#ff9a9a',true);
+  }
+  r=itemsBackRect();panel(r,'#3f6490');
+  drawIcon(IC_BACK,r.x+12,r.y+Math.round((r.h-9)/2),'#3f6490');
+  txt('BACK',W/2+8,r.y+Math.round((r.h-FH)/2),'#9fd8ff',true);
+}
 /* ---- the items you hold, in the build column under the mods ---- */
 /* Only what you own, five to a row and two rows at most - there are more
    items than would ever fit as a slot each. A tenth kind and up folds into
@@ -3798,7 +4210,7 @@ function drawItemsPane(){
       loFrame(r,'#3f6490','rgba(10,15,28,0.92)');
       txt('+'+(own.length-slots+1),r.x+r.w/2,r.y+6,'#9fb4cf',true);continue;}
     n=itemN[it.id];col=RARITY[it.r].col;
-    var spent=(it.id==='phoenix'&&phoenixUsed),ia=ctx.globalAlpha;
+    var spent=(it.id==='phoenix'&&phoenixAllSpent()),ia=ctx.globalAlpha;
     loFrame(r,spent?'#3a4456':col,'rgba(10,15,28,0.92)');
     if(spent)ctx.globalAlpha=ia*0.3;
     drawItemIcon(it,r.x+Math.round((r.w-ITEM_PX)/2),r.y+Math.round((r.h-ITEM_PX)/2),1);
@@ -3820,6 +4232,30 @@ function salvDetail(u){
 /* In the world: the scattered bits, the hull, and the ring you fly into,
    which lights up as the salvage fills it. A finished wreck is just a wreck. */
 var SALV_STEEL={hi:'#c9d1db',lt:'#8a93a0',mid:'#4a515c',body:'#353b45',dk:'#22262e',pit:'#15181e',txt:'#e8eef5'};
+/* SALVAGE ENTHUSIAST's zone: the salvage ring again, in red, over a faint red
+   floor - brighter, and pulsing, while you are standing in it. */
+var ZONE_COL='#ff4040',ZONE_DK='#a81e1e';
+function drawZone(w){
+  var a0=ctx.globalAlpha,me=zoneIn&&Math.hypot(ship.x-w.x,ship.y-w.y)<=WRECK_R,
+      pul=me?0.75+0.25*Math.sin(gameT*6):1,k,n,an,R=WRECK_R,yy,hw;
+  ctx.globalAlpha=a0*(me?0.13:0.07)*pul;ctx.fillStyle=ZONE_COL;
+  for(yy=-R;yy<=R;yy+=2){hw=Math.round(Math.sqrt(Math.max(0,R*R-yy*yy)));
+    ctx.fillRect(Math.round(w.x)-hw,Math.round(w.y)+yy,2*hw+1,2);}
+  n=Math.round(Math.PI*2*R/7);
+  ctx.fillStyle=me?ZONE_COL:ZONE_DK;
+  ctx.globalAlpha=a0*(me?1:0.85)*pul;
+  for(k=0;k<n;k++){an=-Math.PI/2+k/n*Math.PI*2+(me?gameT*0.25:0);
+    ctx.fillRect(Math.round(w.x+Math.cos(an)*R)-(me?1:0),Math.round(w.y+Math.sin(an)*R)-(me?1:0),2,2);}
+  ctx.globalAlpha=a0*0.75;txt('SALVAGE ZONE',w.x,w.y-36,me?ZONE_COL:ZONE_DK,true);
+  ctx.globalAlpha=a0;
+}
+/* the same zone on the map and the chart: a red ring round the wreck's mark */
+function zoneMark(px,py,sz){
+  var r=sz/2+2,n=Math.max(12,Math.round(r*2*Math.PI/2)),k,an,a0=ctx.globalAlpha;
+  ctx.fillStyle=ZONE_COL;ctx.globalAlpha=0.9;
+  for(k=0;k<n;k++){an=k/n*Math.PI*2;ctx.fillRect(Math.round(px+Math.cos(an)*r),Math.round(py+Math.sin(an)*r),1,1);}
+  ctx.globalAlpha=a0;
+}
 function drawWrecks(){
   var i,w,k,sp,n,f,an,inside,S=SALV_STEEL,a0=ctx.globalAlpha;
   for(i=0;i<wrecks.length;i++){w=wrecks[i];
@@ -3830,7 +4266,7 @@ function drawWrecks(){
       ctx.fillStyle=b.c;ctx.fillRect(w.x+b.x,w.y+b.y,b.s,b.s);}
     ctx.drawImage(sp,w.x-Math.floor(sp.width/2),w.y-Math.floor(sp.height/2));
     ctx.globalAlpha=a0;
-    if(w.done)continue;
+    if(w.done){if(zoneOn())drawZone(w);continue;}
     inside=(salvW===w);
     /* the ring: a dot every seven pixels round it, the salvaged share of
        them bright */
@@ -4365,6 +4801,7 @@ function drawChartPanel(){
     ctx.globalAlpha=wk.done?0.4:1;     /* salvaged ones fade back */
     markSpr(wk.icon,wm.x,wm.y,11);
     ctx.globalAlpha=1;
+    if(wk.done&&zoneOn())zoneMark(wm.x,wm.y,11);
   }
   /* and your ship, the real hull at the heading it is flying */
   var sm2=markAt(R,ship.x,ship.y,11);
@@ -4535,6 +4972,13 @@ function spawnAlien(force){
      each edge is so a wide window is not fed almost entirely from its two
      short sides. Several tries, taking whichever spot is furthest from
      anything already inbound, so they arrive spread out rather than stacked. */
+  /* Measured from the middle of the SCREEN, not from the ship. Out in the
+     open they are the same point. Against a wall the view stops and the ship
+     carries on toward the edge of the screen, and a ring drawn round the ship
+     then cuts straight through what you can see: aliens popped into view in
+     a rectangle half a screen out from the ship instead of coming in from
+     beyond the real edge. */
+  var ox=cam.x,oy=cam.y;
   var m=26,hw=W/2+m,hh=H/2+m,best=null,bestD=-1,tries,ex,ey,k,dd,mind,aa,cs,sn,tt;
   for(tries=0;tries<6;tries++){
     if(colony>0){
@@ -4555,14 +4999,14 @@ function spawnAlien(force){
        mirrored onto the side that still exists, so a corner feeds from the
        two open edges instead of going quiet - which is what would turn a
        corner into a safe place to sit. */
-    if(!inMap(ship.x+ex,ship.y+ey,24))ex=-ex;
-    if(!inMap(ship.x+ex,ship.y+ey,24))ey=-ey;
+    if(!inMap(ox+ex,oy+ey,24))ex=-ex;
+    if(!inMap(ox+ex,oy+ey,24))ey=-ey;
     mind=1e9;
     for(k=0;k<aliens.length;k++){
-      dd=Math.hypot(aliens[k].x-(ship.x+ex),aliens[k].y-(ship.y+ey));
+      dd=Math.hypot(aliens[k].x-(ox+ex),aliens[k].y-(oy+ey));
       if(dd<mind)mind=dd;
     }
-    if(mind>bestD){bestD=mind;best={x:ship.x+ex,y:ship.y+ey};}
+    if(mind>bestD){bestD=mind;best={x:ox+ex,y:oy+ey};}
     if(mind>90)break;                 /* far enough from everything: take it */
   }
   aliens.push(newAlien(t,best.x,best.y,spd,afx));
@@ -4656,6 +5100,7 @@ function upColour(id){
   if(id==='curse')return C_CURSE;
   if(id==='frame')return C_FRAME;
   if(id==='pierce')return C_PIERCE;
+  if(id==='surge')return '#4fe3ff';
   return '#8fe9ff';                 /* shield, and anything added later */
 }
 function upPop(u,r,k){
@@ -4709,6 +5154,8 @@ function clearanceAt(px,half,cy){
    it reported a carapace taking full damage from a bare shot while the game
    itself blunted it correctly. */
 function applyHit(a,dv){
+  dv*=atkMul();                                /* ATTACK SURGE */
+  dv*=zoneMul();                               /* SALVAGE ENTHUSIAST */
   if(a.t.boss)dv*=bountyMul();
   if(a.t.dr)dv=Math.max(DMG_MIN,dv-a.t.dr);   /* a flat amount shrugged off */
   if(a.drp)dv=Math.max(DMG_MIN,dv*(1-a.drp)); /* ARMOURED affix */
@@ -5578,6 +6025,7 @@ function enterInsanity(){
   return true;
 }
 function toMenu(){
+  itemsOpen=false;
   state=MENU;setPage=0;pickBuf='';running=false;confirmAct='';MUS.stop();
   autoPlay=false;pickBot=false;
   lbLoad(BOARD_ERA);                /* the menu is always the live board */
@@ -5654,15 +6102,19 @@ function confirmYes(){var c=confirmCard();
   return {x:c.x+12,y:c.y+c.h-34,w:Math.round((c.w-34)/2),h:24};}
 function confirmNo(){var c=confirmCard(),y=confirmYes();
   return {x:y.x+y.w+10,y:y.y,w:c.w-24-y.w-10,h:24};}
+/* RETREAT is the one that keeps the run, so it is orange rather than red,
+   and says what it keeps instead of what it loses */
 function drawConfirm(){
   ctx.fillStyle='rgba(3,5,12,0.84)';ctx.fillRect(0,0,W,H);
-  var c=confirmCard();panel(c,'#e03b3b');
-  txt(confirmAct==='menu'?'LEAVE THIS RUN':'RESTART THIS RUN',W/2,c.y+12,'#ff9a9a',true);
+  var rt=(confirmAct==='retreat'),cc=rt?'#ff8a2b':'#e03b3b',ct=rt?'#ffc690':'#ff9a9a';
+  var c=confirmCard();panel(c,cc);
+  txt(rt?'RETREAT AND END THIS RUN':(confirmAct==='menu'?'LEAVE THIS RUN':'RESTART THIS RUN'),W/2,c.y+12,ct,true);
   txt('KILLS '+kills+'   LASTED '+timeTxt(runSecs()),W/2,c.y+26,'#ffe066',true);
-  txt('THIS RUN WILL BE LOST',W/2,c.y+40,'#5f6a7a',true);
+  if(rt)txt((testRun||probed||devMode)?'THE RUN ENDS HERE':'YOUR SCORE STILL COUNTS',W/2,c.y+40,'#7cf0c0',true);
+  else txt('THIS RUN WILL BE LOST',W/2,c.y+40,'#5f6a7a',true);
   var y=confirmYes(),n=confirmNo();
-  panel(y,'#e03b3b');
-  txt(confirmAct==='menu'?'MAIN MENU':'RESTART',y.x+Math.round(y.w/2),y.y+Math.round((y.h-FH)/2),'#ff9a9a',true);
+  panel(y,cc);
+  txt(rt?'RETREAT':(confirmAct==='menu'?'MAIN MENU':'RESTART'),y.x+Math.round(y.w/2),y.y+Math.round((y.h-FH)/2),ct,true);
   panel(n,'#4fc01f');
   txt('CANCEL',n.x+Math.round(n.w/2),n.y+Math.round((n.h-FH)/2),'#b9ffa8',true);
 }
@@ -5670,6 +6122,7 @@ function doConfirm(){
   var a=confirmAct;confirmAct='';
   if(a==='menu')toMenu();
   else if(a==='restart')reset();
+  else if(a==='retreat')retreatRun();
 }
 
 /* ================= name card ================= */
@@ -5931,6 +6384,8 @@ window.addEventListener('keydown',function(e){
   keys[k]=true;
   if(k==='f'&&!e.repeat){toggleFS();return;}
   if(k==='m'){onMaster=!onMaster;syncVol();saveSnd();}
+  if(itemsOpen){itemsPageKey(k);return;}
+  if(k==='i'&&!e.repeat&&!confirmAct&&itemsPageCan()){openItemsPage();return;}
   if(state===SETTINGS&&confirmAct){
     if(k==='escape'||k==='n')confirmAct='';
     else if(k==='enter'||k==='y')doConfirm();
@@ -6147,6 +6602,7 @@ function cardDetail(c){
      names the pool you get rather than a percentage of nothing. */
   if(u.id==='curse')return upCurse+'% \u2192 '+(upCurse+v)+'%';
   if(u.id==='pierce')return upPierce+' \u2192 '+(upPierce+v)+'  ALIENS';
+  if(u.id==='surge')return (surgeChance()*100).toFixed(2)+'% \u2192 '+(surgeChance()*(1+v/100)*100).toFixed(2)+'%';
   if(u.id==='frame')return upFrame>0
     ? Math.round(thornDmg())+' \u2192 '+Math.round(FRAME_BASE*(upFrame+v/100)*upDmg)+' DMG'
     : '0 \u2192 '+Math.round(FRAME_BASE*upDmg)+' DMG';
@@ -6258,7 +6714,10 @@ function down(e){
     if(devMode){setDev(false);sfx.back();}else{sfx.open();openDevPrompt();}
     return;
   }
+  if(itemsOpen){itemsPageTap(mx,my);return;}
   if(paneTap(mx,my))return;
+  /* the items under the mods open the items page */
+  if(panesShown()&&!autoPlay&&inRect(itemsPaneRect(),mx,my)){openItemsPage();return;}
   if(askName){
     if(promptMode==='show'||(promptMode==='code'&&codeDone)){
       /* One button: read it and dismiss. */
@@ -6292,14 +6751,14 @@ function down(e){
          or backing out returns to the menu instead of dropping the player into
          a settings page they never opened. */
       /* Picking no longer leaves the page. With one thing to choose, closing
-         on the pick was the whole interaction; with a hull AND a gun colour
+         on the pick was the whole interaction; with a hull AND a flame colour
          to set it threw you out after the first of the two, and you could not
          see what you had just chosen. BACK is now the only way out. */
       var slt=shipList();
       for(i=0;i<slt.length;i++)
         if(inRect(swatchRect(i),mx,my)){setShipTheme(slt[i]);sfx.pick();return;}
-      for(i=0;i<BULLET_THEMES.length;i++)
-        if(inRect(bulletRect(i),mx,my)){setBulletTheme(i);sfx.pick();return;}
+      for(i=0;i<FLAME_THEMES.length;i++)
+        if(inRect(flameRect(i),mx,my)){setFlameTheme(i);sfx.pick();return;}
       if(inRect(backRect(),mx,my)){pressed(backRect());sfx.back();if(fromMenu())closeSettings();else setPage=0;}
       return;
     }
@@ -6483,8 +6942,9 @@ window.addEventListener('blur',up);
 /* ================= update ================= */
 function killAlien(a,i){
   var cy=a.y+a.t.h/2;
-  killReward(a.t.xp,a.x,cy);kills++;
+  killReward(a.t.xp,a.x,cy);kills++;recordCheck();
   gainFrags(a.t);
+  surgeRoll(a.x,cy);
   /* killing a splitter does not clear the space, it fills it */
   var nsp=a.splits||a.t.splits||0;          /* type's own, or the affix */
   if(nsp){
@@ -6499,6 +6959,8 @@ function killAlien(a,i){
   }
   if(a.t.boss){burst(a.x,cy,40,a.t.col,2.2);burst(a.x,cy,20,'#ffffff',1.5);
     sfx.killBoss();shake=Math.max(shake,6);bossBounty();bossRushStart();bossKills++;
+    /* the tenth dead opens insanity, there and then */
+    if(bossesDown()&&wi<MAXWAVE)openInsanity();
     /* the gate it was holding */
     var nk=unlockNext();
     if(nk){banner=(TYPES[nk]&&TYPES[nk].nm?TYPES[nk].nm:nk.toUpperCase())+' INBOUND';
@@ -6544,7 +7006,14 @@ function safestX(){
 /* EVERY way a run can end funnels through here. It used to be that only the
    boss paths posted to the board, so an ordinary death - running out of lives
    - recorded nothing at all. One funnel means that can't drift apart again. */
-var newBest=false;
+var newBest=false,retreated=false;
+/* Ending the run from the pause screen: the same funnel as a death, so it is
+   scored, submitted and can be a new best - only the title says otherwise. */
+function retreatRun(){
+  itemsOpen=false;setPage=0;retreated=true;
+  sfx.back();
+  endRun('YOU RETREATED');
+}
 function endRun(reason){
   overReason=reason||'RUN OVER';
   newBest=!testRun&&!probed&&!devMode&&kills>best;
@@ -6563,6 +7032,8 @@ function runOver(reason,explode){
 /* Letting something through costs the same hull a collision would, so a
    colossus walking past you hurts six times as much as a mite does. */
 function leakHit(t){
+  if(surgeInv())return;
+  surgeHurt();
   leaked++;
   sfx.leak();shake=5;alarmT=0.6;
   hullLoss(hullDmg(t),'TOO MANY GOT PAST YOU',false,false);
@@ -6590,6 +7061,8 @@ function pushAliensBack(){
     burst(ship.x+Math.cos(b)*PUSH_R*0.7,ship.y+Math.sin(b)*PUSH_R*0.7,1,'#8fe9ff',1.2);}
 }
 function takeHit(cause,alienHit,dmg){
+  if(surgeInv())return;              /* INVULNERABILITY SURGE: nothing gets through */
+  surgeHurt();
   if(dmg===undefined)dmg=SEG;        /* an unnamed source costs a whole heart */
   if((itemN.shock||0)>0)shockWave();
   /* The force field is a wall, not armour: whatever it is hit with, the most
@@ -6809,6 +7282,11 @@ function botMove(){
     d=Math.hypot(gems[i].x-ship.x,gems[i].y-ship.y);
     if(d<gd&&d<BOT_GEM){gd=d;gx=gems[i].x-ship.x;gy=gems[i].y-ship.y;}
   }
+  /* a surge in sight beats any gem: it counts as half as far away */
+  for(i=0;i<surges.length;i++){
+    d=Math.hypot(surges[i].x-ship.x,surges[i].y-ship.y);
+    if(d*0.5<gd&&d<BOT_GEM*1.5){gd=d*0.5;gx=surges[i].x-ship.x;gy=surges[i].y-ship.y;}
+  }
   var hold=salvW&&!salvW.done;      /* inside a wreck, part salvaged */
   if(near&&press>0){
     /* a slice of tangent, so it arcs around the swarm rather than reversing
@@ -6942,6 +7420,7 @@ function botStatSteps(u){
   var step=u.kind==='mult'?u.vals[SALV_R]/100:u.vals[SALV_R],v;
   if(u.id==='field')return upField>0?1+(upField-1)/step:0;
   if(u.id==='frame')return upFrame>0?1+(upFrame-1)/step:0;
+  if(u.id==='surge')return Math.log(upSurge)/Math.log(1+step);
   v={fire:upFire,dmg:upDmg,luck:upLuck,crit:upCrit,critd:upCritD,xp:upXp,
      pick:upPick,thrust:upThrust,hull:upHull,pierce:upPierce}[u.id];
   if(v===undefined)return 0;
@@ -7245,7 +7724,7 @@ function fireWeapons(dt){
      case the old rule is wanted back - it is the one condition on this line. */
   if(hasW('shotgun')){
     var S=wpn.shotgun,hd=headDrawn();
-    fr=wFire('shotgun')*adrenMul();
+    fr=wFire('shotgun')*fireMul();
     S.t-=dt;
     if(S.left>0){S.gap-=dt;if(S.gap<=0){sgBlast(hd);S.left--;S.gap=SG_GAP/fr;}}
     else if(S.t<=0){
@@ -7255,7 +7734,7 @@ function fireWeapons(dt){
   }
   /* ---- missiles: one pod, then the other ---- */
   if(hasW('missile')){
-    var M=wpn.missile;M.t-=dt;fr=wFire('missile')*adrenMul();
+    var M=wpn.missile;M.t-=dt;fr=wFire('missile')*fireMul();
     if(M.t<=0){
       var mt=pickClosest(false);
       if(mt){launchMissile(mt,M.side);M.side=-M.side;M.t=MS_GAP/fr;}
@@ -7265,7 +7744,7 @@ function fireWeapons(dt){
   /* ---- sniper: turns to the toughest target, fires when lined up ---- */
   if(hasW('sniper')){
     var N=wpn.sniper,st=pickToughest(),want;
-    N.t-=dt;fr=wFire('sniper')*adrenMul();
+    N.t-=dt;fr=wFire('sniper')*fireMul();
     want=st?Math.atan2((st.y+st.t.h/2)-ship.y,st.x-ship.x):headDrawn();
     var nd=angDiff(want,N.aim),ns=SN_TURN*dt;
     N.aim+=(Math.abs(nd)<=ns)?nd:(nd>0?ns:-ns);
@@ -7331,11 +7810,13 @@ function relocate(a){
       t=Math.min(Math.abs(cs)>1e-6?hw/Math.abs(cs):1e9,Math.abs(sn)>1e-6?hh/Math.abs(sn):1e9),
       ex=cs*t,ey=sn*t;
   /* against a wall, ahead is outside the map: come in from the side that
-     exists, the same rule the spawner uses */
-  if(!inMap(ship.x+ex,ship.y+ey,24))ex=-ex;
-  if(!inMap(ship.x+ex,ship.y+ey,24))ey=-ey;
-  a.x=clampMap(ship.x+ex,a.t.w/2+1);
-  a.y=clampMap(ship.y+ey,a.t.h/2+1);
+     exists, the same rule the spawner uses - and, like the spawner, from
+     the edge of the SCREEN, which in a corner is not where the ship is */
+  var ox=cam.x,oy=cam.y;
+  if(!inMap(ox+ex,oy+ey,24))ex=-ex;
+  if(!inMap(ox+ex,oy+ey,24))ey=-ey;
+  a.x=clampMap(ox+ex,a.t.w/2+1);
+  a.y=clampMap(oy+ey,a.t.h/2+1);
   a.thornT=0;relocated++;
 }
 /* Thrown off the hull along the line from the ship, far enough to be clear
@@ -7552,7 +8033,7 @@ function drawMissiles(){
   }
 }
 function drawBullets(){
-  var b,bu,bth=BULLET_THEMES[bulletTheme],bm,bdx,bdy,bi,bpx,bpy,c;
+  var b,bu,bm,bdx,bdy,bi,bpx,bpy,c;
   for(b=0;b<bullets.length;b++){
     bu=bullets[b];bm=Math.hypot(bu.vx,bu.vy)||1;bdx=bu.vx/bm;bdy=bu.vy/bm;
     if(bu.w==='sg'){
@@ -7676,7 +8157,7 @@ function update(dt){
   var sdv=autoPlay?null:stickDir();
   if(sdv&&moveT<=0){dir=sdv.x;iy=sdv.y;}
   if(moveT>0)iy=0;
-  var top=shipTop()*adrenMul();
+  var top=shipTop()*adrenMul()*boostMul();
   if(dir||iy){
     /* Steering, made agile. The speed is split into the part along where
        you are pointing and the part across it. Along it, thrust builds speed
@@ -7739,6 +8220,7 @@ function update(dt){
   else if(ship.y>mb){ship.y=mb;if(vel.y>0)vel.y=0;}
   revealFog();
   updateWrecks(dt);
+  zoneIn=inZone();
   if(state!==PLAY)return;           /* a salvage just opened */
   /* what the ship actually covered, so grinding on a rock is not travel */
   dist+=Math.hypot(ship.x-_px,ship.y-_py);
@@ -7763,7 +8245,7 @@ function update(dt){
 
   /* ---- the guns: every weapon fitted, then every projectile in flight ---- */
   if(respawnT<=0)fireWeapons(dt);else{fireT=0;}
-  updateEscorts(dt);updateAttract(dt);if(rushT>0)rushT=Math.max(0,rushT-dt);updatePlateRings(dt);updateHoles(dt);
+  updateEscorts(dt);updateAttract(dt);updateSurges(dt);if(rushT>0)rushT=Math.max(0,rushT-dt);updatePlateRings(dt);updateHoles(dt);
   updateBullets(dt);
   updateMissiles(dt);
   updateBlasts(dt);
@@ -7902,10 +8384,15 @@ function update(dt){
        pressure follows you instead of falling away behind you. A boss waits
        longer before it catches up, so there is still a window to go and
        find it on the chart or to get clear of it for a moment. */
-    if(ad>viewR()+FAR_PAD)al.farT=(al.farT||0)+dt;
+    /* Off the SCREEN, so measured from its middle. From the ship, a corner
+       would count an alien that had just come in at the far side of the view
+       as left behind, and send it straight back out again. */
+    if(Math.hypot(al.x-cam.x,al.y+al.t.h/2-cam.y)>viewR()+FAR_PAD)al.farT=(al.farT||0)+dt;
     else if(al.farT)al.farT=Math.max(0,al.farT-dt*2);
     if(ad>FAR_HARD||(al.farT||0)>=(al.t.boss?FAR_T_BOSS:FAR_T)){relocate(al);al.farT=0;continue;}
-    if(respawnT<=0&&invT<=0){
+    /* While an INVULNERABILITY SURGE runs a touch does nothing - it falls
+       through to the branch below, where the spikes keep working. */
+    if(respawnT<=0&&invT<=0&&!surgeInv()){
       if(ad<(al.t.w/2)+HITW){
         /* A boss used to end the run on contact, field or no field. Now
            it is a hit like any other, only a huge one: BOSS_HIT is more than
@@ -7954,7 +8441,7 @@ function update(dt){
     if(!ro.near&&rod<ro.r+70)ro.near=true;
     if(ro.near&&!ro.passed&&rod>ro.r+110){ro.passed=true;dodged++;}
     if(rod>cullR()){rocks.splice(q,1);continue;}
-    if(respawnT<=0&&invT<=0){
+    if(respawnT<=0&&invT<=0&&!surgeInv()){
       var rr=ro.r*0.82+HITW*0.6;
       if(rod<rr){
         burst(ro.x,ro.y,16,'#a89c8b',1.6);
@@ -8015,18 +8502,17 @@ function update(dt){
   if(stepT<=0){
     stepT=STEP_SECS;
     reward(25*(wi+1));          /* what clearing a wave used to pay */
-    stepUp(wi+1);
-    /* The hundredth step is insanity, and the run simply carries on into it.
-       It used to stop on an ALL 100 WAVES DOWN screen - waves this game no
-       longer has - and going through that screen restarted the run's boss
-       count and its unlocks. */
-    if(wi===MAXWAVE){banner='INSANITY';bannerT=2.4;bannerCol='';sfx.win();}
+    /* Wave 100 is as far as the clock goes on its own. Past it is insanity,
+       and only killing the last boss opens that - see openInsanity. */
+    if(wi+1<MAXWAVE||wi>=MAXWAVE)stepUp(wi+1);
+    else if(bossesDown())openInsanity();
   }
-  /* the boss clock - never two at once, and never one during a colony */
-  if(!bossAlive()&&colony<=0){
-    bossT-=dt;
-    if(bossT<=0){sendBoss();bossT=BOSS_EVERY;}
-  }
+  /* the INSANITY banner, once whatever banner the last kill raised is done */
+  if(insPend&&bannerT<=0){insPend=false;banner='INSANITY';bannerT=2.4;bannerCol='';sfx.win();}
+  /* the boss clock: the ten on their set times, then one every
+     BOSS_INS_EVERY once insanity is open. Two at once is allowed. */
+  if(bossSeen<BOSS_TIMES.length){if(runT>=BOSS_TIMES[bossSeen])sendBoss();}
+  else if(wi>=MAXWAVE){bossT-=dt;if(bossT<=0){sendBoss();bossT=BOSS_INS_EVERY;}}
   /* the colony clock */
   if(colony>0)colony-=dt;
   else{
@@ -8165,8 +8651,8 @@ function drawThrustDir(x,y,ang,f){
       ctx.fillRect(px-(w>>1),py-(w>>1),w,w);
     }
   }
-  ctx.fillStyle='#ff8a2b';taper(len,true);
-  ctx.fillStyle='#ffe066';taper(Math.max(2,Math.round(len*0.66)),false);
+  ctx.fillStyle=FLAME_OR;taper(len,true);
+  ctx.fillStyle=FLAME_YE;taper(Math.max(2,Math.round(len*0.66)),false);
 }
 /* ================= the exhaust =================
    Drawn in the hull's own turned frame, by the same backwards mapping the
@@ -8181,7 +8667,22 @@ function drawThrustDir(x,y,ang,f){
    the ship's own length at 100%, and widens with it, scaled by how fast you
    are actually going - sat still, even a maxed thruster only idles. Big
    flames get a white-hot core and a red tail. */
-var FLAME_OR='#ff8a2b',FLAME_YE='#ffe066',FLAME_RD='#ff5a1f',FLAME_WH='#fff6d8';
+var FLAME_OR,FLAME_YE,FLAME_RD,FLAME_WH;
+function applyFlame(){var f=FLAME_THEMES[flameTheme]||FLAME_THEMES[0];
+  FLAME_OR=f.O;FLAME_YE=f.Y;FLAME_RD=f.R;FLAME_WH=f.W;}
+applyFlame();
+/* A flame for the picker: pointing down out of a nozzle, k to a pixel, in a
+   theme's colours. Rows of [width, core width, heart]; the last two rows are
+   the tail. */
+var FLAME_ICON=[[5,3,1],[5,3,1],[5,3,0],[5,1,0],[3,1,0],[3,0,0],[1,0,0],[1,0,0]];
+function drawFlameIcon(f,cx,y,k){
+  for(var i=0;i<FLAME_ICON.length;i++){
+    var r=FLAME_ICON[i],tail=i>=5;
+    ctx.fillStyle=tail?f.R:f.O;ctx.fillRect(cx-Math.floor(r[0]*k/2),y+i*k,r[0]*k,k);
+    if(r[1]){ctx.fillStyle=f.Y;ctx.fillRect(cx-Math.floor(r[1]*k/2),y+i*k,r[1]*k,k);}
+    if(r[2]){ctx.fillStyle=f.W;ctx.fillRect(cx-Math.floor(k/2),y+i*k,k,k);}
+  }
+}
 /* the nozzle's end in hull coordinates (game pixels below the centre line),
    from the artwork: the engine row is art row 14, rows 13..15 below centre */
 var NOZZLE_V=14;
@@ -8237,11 +8738,11 @@ function drawThrust(gridX,top,k,f){
     ctx.fillRect(x,y,Math.max(1,Math.round(n*k)),Math.max(1,Math.round(k)));
   }
   /* 5 columns against the engine's 3 - a slight flare at the nozzle */
-  ctx.fillStyle='#ff8a2b';
+  ctx.fillStyle=FLAME_OR;
   for(i=0;i<len;i++)row(flameCols(i,len,true),i);
   /* the hotter core, two thirds of the way up and narrower */
   var inner=Math.max(2,Math.round(len*0.66));
-  ctx.fillStyle='#ffe066';
+  ctx.fillStyle=FLAME_YE;
   for(i=0;i<inner;i++)row(flameCols(i,inner,false),i);
 }
 /* The ship is TURNED, not redrawn. Three goes at rebuilding it out of pixels
@@ -8454,21 +8955,44 @@ function hullSource(){
   paint(PART_UNDER);
   g.drawImage(SHIP_1X,0,0,SHIP_1X.width,SHIP_1X.height,
               HULL_PAD*2,HULL_PAD*2,SHIP_1X.width*2,SHIP_1X.height*2);
+  /* BOOSTER SURGE: the engine housing - the dark band at the back the flame
+     comes out of - runs red-hot, in two frames that flicker. The flame and
+     the nozzle glow keep their own colours. */
+  var hot=hullHot();
+  if(hot){
+    var row=hot===1?HOT_A:HOT_B,hc;
+    for(hc=0;hc<7;hc++){g.fillStyle=row[hc];g.fillRect(HULL_PAD*2+(4+hc)*2,HULL_PAD*2+13*2,2,2);}
+    g.fillStyle=hot===1?'#7a120a':'#9a180c';
+    for(hc=0;hc<HOT_SIDE.length;hc++)g.fillRect(HULL_PAD*2+HOT_SIDE[hc]*2,HULL_PAD*2+12*2,2,2);
+  }
   paint(PART_OVER);
   return c;
 }
+var HOT_A=['#a8140a','#e02a12','#ff5a1f','#ff8a3a','#ff5a1f','#e02a12','#a8140a'],
+    HOT_B=['#c81e10','#ff4a1a','#ff8a3a','#ffb35a','#ff8a3a','#ff4a1a','#c81e10'],
+    HOT_SIDE=[3,4,10,11];
 /* What the hull's picture depends on: only the fittings that put something
    on it, and the paint. A mod with nothing to show - DAMAGE, LUCK - must not
    throw the baked headings away. */
 function hullWants(){
   var f=loadW.concat(loadM).concat(upFrame>0&&loadM.indexOf('frame')<0?['frame']:[])
     .filter(function(id){return PART_UNDER[id]||PART_OVER[id];});
-  return f.join(',')+'|'+shipTheme;
+  return f.join(',')+'|'+shipTheme+'|'+flameTheme+'|'+hullHot();
 }
+/* Built hulls are kept, so the BOOSTER SURGE flicker - two pictures, swapped
+   six times a second - does not rebuild one each time. Each keeps the
+   headings it has already baked. */
+var HULL_CACHE={},HULL_CN=0;
 function bakeShipRot(){
   if(typeof loadW==='undefined')return;
-  HULL=rotorMake(hullSource(),true);
-  hullKey=hullWants();
+  var key=hullWants();
+  if(HULL_CACHE[key])HULL=HULL_CACHE[key];
+  else{
+    HULL=rotorMake(hullSource(),true);
+    if(++HULL_CN>8){HULL_CACHE={};HULL_CN=1;}
+    HULL_CACHE[key]=HULL;
+  }
+  hullKey=key;
   /* the debug probes still read these two names */
   SHIP_ROT=HULL?HULL.f:null;ROT_P=HULL;ROT_PPU=1;
   /* Not baked up front. All 360 at once measured 40-57ms, which is a
@@ -8577,6 +9101,7 @@ function drawShip(){
   if(turned)hullFresh();
   if(turned&&HULL){
     var px=shipPX(),py=shipPY();
+    drawShipGlows(px,py);
     /* the exhaust comes out of the back, wherever the back is now */
     drawExhaust(px,py);
     rotorDraw(HULL,head,px,py);
@@ -8650,6 +9175,16 @@ function drawAliens(){
     var a=aliens[i],bw=a.t.w,x0=Math.round(a.x-bw/2);
     /* A phased phantom is see-through and cannot be shot, but it can still
        run you down, so it has to stay clearly visible - faint, not absent. */
+    /* XP SURGE and FRAGMENT SURGE light up everything there is to kill:
+       teal for XP, the fragments' white for fragments - one ring out from
+       the other when both run. On screen only. */
+    if((sT.xp>0||sT.frag>0)&&Math.abs(a.x-cam.x)<W/2+bw&&Math.abs(a.y-cam.y)<H/2+a.t.h+4){
+      var gsp=a.t.spr,gx=Math.round(a.x-gsp.width/2),gy=Math.round(a.y),ga=0.65+0.35*Math.sin(gameT*6);
+      if(sT.xp>0&&sT.frag>0){
+        glowAt(gsp,gx,gy,'#19d0c8',ga,1);glowAt(gsp,gx,gy,FRAG_COL,ga,2);glowAt(gsp,gx,gy,FRAG_COL,ga*0.35,3);
+      }else if(sT.xp>0){glowAt(gsp,gx,gy,'#19d0c8',ga,1);glowAt(gsp,gx,gy,'#19d0c8',ga*0.45,2);}
+      else{glowAt(gsp,gx,gy,FRAG_COL,ga,1);glowAt(gsp,gx,gy,FRAG_GLOW,ga*0.6,2);}   /* the shard's white and blue */
+    }
     if(!a.solid)ctx.globalAlpha=0.28;
     spr(a.fl>0?a.t.fl:a.t.spr,a.x,a.y);
     ctx.globalAlpha=1;
@@ -8864,7 +9399,8 @@ function drawMinimap(){
   /* wrecks you have found, when they are in the window */
   for(i=0;i<wrecks.length;i++){var wk=wrecks[i];if(!wk.seen)continue;
     wreckSprite(wk);p=mmAt(ox,oy,wk.x,wk.y,MK,false);
-    ctx.globalAlpha=wk.done?0.4:1;markSpr(wk.icon,p.x,p.y,MK);ctx.globalAlpha=1;}
+    ctx.globalAlpha=wk.done?0.4:1;markSpr(wk.icon,p.x,p.y,MK);ctx.globalAlpha=1;
+    if(wk.done&&zoneOn())zoneMark(p.x,p.y,MK);}
   /* bosses, always: one off the edge sits on the rim, the way to go */
   for(i=0;i<aliens.length;i++){a=aliens[i];if(!a.t.boss)continue;
     p=mmAt(ox,oy,a.x,a.y,MK,true);markSpr(a.t.spr,p.x,p.y,MK);}
@@ -9137,7 +9673,26 @@ function drawRunHud(){
     var full=10+5*Math.max(0,(itemN.bossrush||1)-1);
     ctx.fillStyle='#ffd34d';ctx.fillRect(stx,sty+9,Math.round(txtW(st)*Math.min(1,rushT/full)),1);
     stx+=txtW(st)+10;}
-  if(adrenOn()){ctx.globalAlpha=a0*(0.6+0.4*Math.sin(gameT*9));txt('ADRENALINE',stx,sty,'#ff4d6d');ctx.globalAlpha=a0;}
+  if(adrenOn()){ctx.globalAlpha=a0*(0.6+0.4*Math.sin(gameT*9));txt('ADRENALINE',stx,sty,'#ff4d6d');ctx.globalAlpha=a0;
+    stx+=txtW('ADRENALINE')+10;}
+  /* the surges running, each with its seconds and a line that runs down */
+  var SL=[['xp','XP 2X',SURGE_T],['frag','FRAGMENTS 2X',SURGE_T],['attack','ATTACK',SURGE_T],
+          ['boost','BOOST',SURGE_T],['inv','INVULNERABLE',SURGE_INV_T]],si,sc;
+  for(si=0;si<SL.length;si++){
+    if(!(sT[SL[si][0]]>0))continue;
+    st=SL[si][1]+' '+Math.ceil(sT[SL[si][0]])+'S';sc=surgeById(SL[si][0]).col;
+    if(stx+txtW(st)>x+rw+70){stx=x;sty+=13;}
+    txt(st,stx,sty,sc);
+    ctx.fillStyle=sc;ctx.fillRect(stx,sty+9,Math.round(txtW(st)*Math.min(1,sT[SL[si][0]]/SL[si][2])),1);
+    stx+=txtW(st)+10;
+  }
+  if(zoneIn){st='SALVAGE ZONE +'+Math.round(ZONE_K*100*itemN.salvzone)+'%';
+    if(stx+txtW(st)>x+rw+70){stx=x;sty+=13;}
+    txt(st,stx,sty,ZONE_COL);stx+=txtW(st)+10;}
+  if(repairOn){
+    if(stx+txtW('REPAIRING')>x+rw+70){stx=x;sty+=13;}
+    ctx.globalAlpha=a0*(0.6+0.4*Math.sin(gameT*6));txt('REPAIRING',stx,sty,'#4fdc5a');ctx.globalAlpha=a0;
+  }
 
   /* the clock, where the wave counter was */
   t=clockTxt(runT);
@@ -9346,7 +9901,7 @@ function statList(){
    either column carries. Each column sits against its OWN edge of the
    screen - the build hard left, the run's record hard right - with the
    cards in the middle and the space between them left open. */
-var READ_W=100, READ_TOP=52, READ_SLOTS=12, READ_TALL=21;
+var READ_W=116, READ_TOP=52, READ_SLOTS=12, READ_TALL=21;
 function readSlotY(i){
   var last=H-20-READ_TALL;
   return Math.round(READ_TOP+i*(last-READ_TOP)/(READ_SLOTS-1));
@@ -9442,7 +9997,7 @@ function tallyItems(){
           ['BOSSES',String(bossKills),C_INS],
           ['SPECIES',unlocked+'/'+ROSTER.length,'#ff9c8a'],
           ['SALVAGE',salvShown(),C_XP],
-          ['NEXT BOSS',bossAlive()?'NOW':clockTxt(Math.max(0,bossT)),C_GOLD]];
+          ['NEXT BOSS',nextBossIn()<0?'-':clockTxt(nextBossIn()),C_GOLD]];
 }
 var INFO_ROW=22,INFO_H=INFO_ROW*2;
 /* the band: two rows of four, centred on cx, each cell label over value */
@@ -9463,18 +10018,24 @@ function infoWide(){return Math.min(420,W-2*(LB_PAD+READ_W)-24);}
    weapons on top, four mods below. The same panes on the cards, under Tab
    and on the pause screen, so your build is always in the same place. A
    filled pane is edged in its own colour; an empty one is a dim frame. */
-var LO_BOX=46,LO_GAP=8,LO_HEAD=11,LO_SPLIT=14;
+/* The boxes are 52 wide by 46 tall. They were 46 square, which is seven
+   letters of this font at most, so INSANITY came out as INSANE and THRUSTER
+   as THRUST. 54 fits eight with room either side. They cannot grow taller - the items pane under
+   them would run into the XP readout at the bottom - and the long names
+   (HULL INTEGRITY, DEFENSIVE FRAME, PICKUP RANGE) are twice this wide at any
+   size, so those keep their short forms. */
+var LO_BOX=46,LO_BW=54,LO_GAP=8,LO_HEAD=11,LO_SPLIT=14;
 function loadoutRect(){
   return {x:W-LB_PAD-READ_W,y:READ_TOP,w:READ_W,
           h:2*(LO_HEAD+LO_BOX*2+LO_GAP)+LO_SPLIT};
 }
 function loBoxRect(pane,i){
   var L=loadoutRect(),top=L.y+pane*(LO_HEAD+LO_BOX*2+LO_GAP+LO_SPLIT)+LO_HEAD;
-  return {x:L.x+(i%2)*(LO_BOX+LO_GAP),y:top+Math.floor(i/2)*(LO_BOX+LO_GAP),w:LO_BOX,h:LO_BOX};
+  return {x:L.x+(i%2)*(LO_BW+LO_GAP),y:top+Math.floor(i/2)*(LO_BOX+LO_GAP),w:LO_BW,h:LO_BOX};
 }
-var MOD_SHORT={fire:'FIRE',dmg:'DAMAGE',luck:'LUCK',crit:'CRIT',critd:'CRIT X',xp:'XP GAIN',
-               pick:'PICKUP',thrust:'THRUST',hull:'HULL',field:'FIELD',
-               curse:'INSANE',frame:'FRAME',pierce:'PIERCE'};
+var MOD_SHORT={fire:'FIRE',dmg:'DAMAGE',luck:'LUCK',crit:'CRIT',critd:'CRIT DMG',xp:'XP GAIN',
+               pick:'PICKUP',thrust:'THRUSTER',hull:'HULL',field:'FIELD',
+               curse:'INSANITY',frame:'FRAME',pierce:'PIERCE'};
 function modValue(id){
   if(id==='fire')return pctTxt(upFire);
   if(id==='dmg')return upDmg.toFixed(2)+'X';
@@ -9532,7 +10093,7 @@ function drawLoadout(){
         /* its level: one, plus every upgrade card it has taken */
         ctx.globalAlpha=a*0.7;txt('LV '+(wS(id).n+1),cx,r.y+4,c,true);ctx.globalAlpha=a;
         drawWIcon(id,cx,r.y+19);
-        txt(WEAPONS[id].short==='MISSILES'?'MISSILE':WEAPONS[id].short,cx,r.y+34,c,true);
+        txt(WEAPONS[id].short,cx,r.y+34,c,true);
       }else{
         c=upColour(id);loFrame(r,c,'rgba(10,15,28,0.92)');
         ctx.globalAlpha=a*0.7;txt(MOD_SHORT[id]||id,cx,r.y+4,c,true);ctx.globalAlpha=a;
@@ -9611,14 +10172,18 @@ function drawWTip(id,box){
    with a serrated edge and starts reading as a broken border. */
 /* A column one pixel wide and three tall is a thin rectangle, not a spike.
    Pointiness has to live in the SILHOUETTE, so the edge is built as actual
-   triangles: a baseline of one pixel everywhere, and every third row a peak
-   of two or three with its neighbours stepping back down to the baseline.
-   What you get along the edge is _/\_/\_ rather than a row of posts. */
+   triangles: a baseline of one pixel, and every six rows a thorn - 2, 4, a
+   tip of six or seven, 4, 2 - so each tooth comes to a one-pixel point and
+   its sides fall away two pixels a row. The old teeth were two or three
+   pixels out every third row, which read as a rough edge more than spikes,
+   and a bare one-row needle read as a comb. */
+var JAG_TOOTH=[1,2,4,0,4,2];        /* 0 marks the tip */
 function jag(i,ph){
-  if(i%3!==1)return 1;              /* the shoulders, and the baseline */
+  var d=JAG_TOOTH[i%6];
+  if(d)return d;
   var h=((i*2654435761)^(ph*40503))>>>0;
   h=(h^(h>>>13))>>>0;
-  return 2+(h%5===0?1:0);           /* a point: usually two, sometimes three */
+  return 6+(h%2);                   /* the point: six or seven */
 }
 /* which specks are the bright tint this instant - about a third of them */
 function jagLit(i,ph){
@@ -9719,16 +10284,15 @@ function drawLevelUp(){
 function drawCardFace(rc0,c,i,ce){
   var R=RARITY[c.r],
       rc={x:rc0.x,y:rc0.y+Math.round((1-ce)*16),w:rc0.w,h:rc0.h};
-  /* A gold card twitches where it sits. One pixel, thirty times a second,
-     on both axes - enough to catch the eye without being legible as motion.
+  /* A gold card buzzes like a phone on a table: short bursts of a one-pixel
+     sideways shiver, then stillness. It used to wander a pixel in any
+     direction seven times a second, which read as the card drifting about.
+     Now it never leaves its row, and it is still most of the time, so it can
+     be read; the burst is what says it is alive. Each card on its own beat.
      Only the drawing moves; cardRect, which the tap test uses, does not. */
   if(c.r===3){
-    /* Slow enough to read through. At 30 steps a second this was a buzz and
-       the card could not be read at all; at 7 it holds each position long
-       enough for the eye to settle while still never being still. */
-    var jp=Math.floor(luT*7);
-    rc.x+=(jagLit(i*131+1,jp)?1:0)-(jagLit(i*131+2,jp)?1:0);
-    rc.y+=(jagLit(i*131+3,jp)?1:0)-(jagLit(i*131+4,jp)?1:0);
+    var vt=(luT+i*0.45)%1.3;
+    if(vt<0.32)rc.x+=Math.floor(vt*28)%2;
   }
   ctx.globalAlpha=ce;
   ctx.fillStyle='#0a0f1c';ctx.fillRect(rc.x,rc.y,rc.w,rc.h);
@@ -9804,6 +10368,7 @@ var IC_UP   =['....#....','...###...','..#####..','.#######.','...###...','...##
 var IC_STICK=['...###...','...###...','....#....','....#....','.#######.','#########','#########'];
 var IC_ROCK =['..####...','.######..','########.','#########','.#######.','..#####..','...###...'];
 var IC_HOME =['....#....','...###...','..#####..','.#######.','#########','..#####..','..##.##..'];
+var IC_FLAG =['##.......','#######..','#########','#########','#######..','#........','#........','#........','#........'];
 var IC_HELP =['..#####..','.##...##.','##.....##','......##.','....###..',
               '....##...','.........','....##...','....##...'];
 var IC_EYE  =['..#####..','.#.....#.','#..###..#','#.#...#.#','#..###..#','.#.....#.','..#####..'];
@@ -9827,7 +10392,7 @@ var MOD_LINE={fire:'EVERY WEAPON FIRES FASTER',dmg:'EVERY HIT FROM EVERY WEAPON'
   pick:'GEMS PULLED IN FROM FURTHER',thrust:'A HIGHER TOP SPEED',
   hull:'MORE HULL, AND IT ARRIVES REPAIRED',field:'A FORCE FIELD OVER THE HULL',
   curse:'MORE ALIENS, TOUGHER. MORE XP',frame:'SPIKES HURT WHATEVER HITS YOU',
-  pierce:'SHOTS GO THROUGH MORE ALIENS'};
+  pierce:'SHOTS GO THROUGH MORE ALIENS',surge:'SURGES DROP MORE OFTEN'};
 function unlkTabRect(i){return {x:Math.round(W/2)-152+i*156,y:40,w:148,h:20};}
 function unlkBackRect(){return {x:Math.round(W/2)-106,y:H-30,w:212,h:22};}
 function unlkCell(i,cols,top,h,gapY){
@@ -9916,6 +10481,7 @@ function unlkTipPlace(t,w,h){
   return {x:cx,y:Math.max(6,t.y-6-h),w:w,h:h};
 }
 function drawModTip(u,tile){
+  if(u.salvOnly)return drawSalvOnlyTip(u,tile);
   var c=upColour(u.id),w=200,k,v,
       ls=wrapPlain(MOD_LINE[u.id]||'',w-18),
       ins=u.id==='field'?'THE FIRST CARD INSTALLS IT WITH 5 FP.':
@@ -9931,6 +10497,21 @@ function drawModTip(u,tile){
   for(k=0;k<4;k++){
     v='+'+u.vals[k]+upUnit(u.id);
     txt(RARITY[k].k,R.x+10,y,RARITY[k].col);txt(v,R.x+R.w-9-txtW(v),y,RARITY[k].col);y+=10;}
+  y+=6;txt('UNLOCKED',R.x+10,y,'#5ce07a');
+}
+/* A salvage-only part has no rarities to list - salvage is always rare - so
+   its card says where it comes from and what one part does. */
+function drawSalvOnlyTip(u,tile){
+  var c=upColour(u.id),w=200,k,
+      ls=wrapPlain(MOD_LINE[u.id]||'',w-18),
+      ex=wrapPlain('EACH PART: +'+u.vals[SALV_R]+'%, ON TOP OF THE LAST. SURGES START AT 1% A KILL.',w-18),
+      h=7+13+ls.length*10+6+11+ex.length*10+6+10+5,
+      R=unlkTipPlace(tile,w,h),y=R.y+7;
+  panel(R,c,'#070910');ctx.fillStyle=c;ctx.fillRect(R.x,R.y,3,R.h);
+  txt(u.name,R.x+10,y,c);y+=13;
+  for(k=0;k<ls.length;k++){txt(ls[k],R.x+10,y,'#e6eefb');y+=10;}
+  y+=6;txt('ONLY FOUND IN SALVAGE',R.x+10,y,SALV_STEEL.hi);y+=11;
+  for(k=0;k<ex.length;k++){txt(ex[k],R.x+10,y,'#9fb4cf');y+=10;}
   y+=6;txt('UNLOCKED',R.x+10,y,'#5ce07a');
 }
 function drawItemTip(it,tile){
@@ -10261,6 +10842,7 @@ var ROWSTYLE={
   'GAMEPLAY':     {c:'#ffd34d',t:'#fff3c4',i:IC_STICK},
   'RESTART RUN':  {c:'#e03b3b',t:'#ff9a9a',i:IC_X},
   'MAIN MENU':    {c:'#19d0c8',t:'#9ff4ee',i:IC_HOME},
+  'RETREAT':      {c:'#ff8a2b',t:'#ffc690',i:IC_FLAG},
   'PLAYER NAME':  {c:'#4fa3ff',t:'#bfe3ff',i:IC_EYE},
   'PROFILE':      {c:'#19d0c8',t:'#9ff4ee',i:IC_EYE},
   /* Red. Nothing it sits beside is red - MOUSE STEER above it is cyan - and
@@ -10393,10 +10975,9 @@ function tutSteps(){var pc=hasMouse(),fs=fsApi(),A={dock:'auto'};return [
   ['XP AND LEVELS',['ALIENS DROP GEMS WHEN THEY DIE - BIGGER ALIENS DROP MORE. FLY OVER THEM TO COLLECT THEIR XP.',
     'THE BAR ALONG THE BOTTOM FILLS AS YOU COLLECT. BOTTOM LEFT IS YOUR LEVEL; BOTTOM RIGHT IS YOUR XP AND WHAT THE NEXT LEVEL NEEDS.',
     'EACH LEVEL NEEDS A LITTLE MORE XP THAN THE LAST.'],'xp',A],
-  /* the boss clock pauses while one is alive, so the gap is counted from
-     the kill, roughly */
+  /* the ten come at set times, and the tenth one's death opens insanity */
   ['THE CLOCK',['THIS IS HOW LONG YOU HAVE LASTED IN THIS RUN.',
-    'THE FIRST BOSS COMES AT '+clockTxt(BOSS_FIRST)+', THE NEXT ABOUT '+clockTxt(BOSS_EVERY)+' AFTER YOU KILL IT. THEY STAY UNTIL KILLED.',
+    'TEN BOSSES COME AT SET TIMES, THE FIRST AT '+clockTxt(BOSS_TIMES[0])+' AND THE LAST AT '+clockTxt(BOSS_TIMES[BOSS_TIMES.length-1])+'. THEY STAY UNTIL KILLED. KILL ALL TEN AND INSANITY BEGINS.',
     'EACH KILL REPAIRS YOUR HULL AND BRINGS A NEW SPECIES OF ALIEN.',
     'A BOSS HITS FOR '+BOSS_HIT+', MORE THAN A NEW HULL. A CHARGED FORCE FIELD TAKES IT ALL.'],'clock',A],
   ['MINIMAP AND SETTINGS',['TOP RIGHT IS THE MINIMAP: THE AREA AROUND YOU. YOU ARE THE SHIP IN THE MIDDLE.',
@@ -10461,7 +11042,7 @@ function tutSteps(){var pc=hasMouse(),fs=fsApi(),A={dock:'auto'};return [
                :[['THE',null],['GEAR',TUT_BTNC],['PAUSES THE GAME.',null]],
     'SOUND: VOLUME FOR EVERYTHING, THE MUSIC AND THE GUNS.',
     'GAMEPLAY: '+(fs?'FULL SCREEN, ':'')+'DAMAGE NUMBERS, THE CARD GUIDE, AND AUTO LEVEL - IT TAKES THE RAREST CARD FOR YOU SO A LEVEL NEVER STOPS THE GAME.',
-    'MAIN MENU AND RESTART RUN ASK BEFORE ENDING THE RUN.'],'gear',A],
+    'RETREAT ENDS THE RUN AND KEEPS YOUR SCORE. MAIN MENU AND RESTART RUN THROW IT AWAY. ALL THREE ASK FIRST.'],'gear',A],
   ['LEADERBOARD',['THE BOARD RANKS RUNS BY KILLS, THEN BY TIME LASTED.',
     [['THE',null],['INSANITY',C_CURSE],['MOD SENDS MORE ALIENS, TOUGHER AND FASTER, FOR MORE XP.',null]],
     [['YOUR NAME AND RECOVERY CODE ARE IN',null],['SETTINGS',menuColour('SETTINGS')],
@@ -10891,20 +11472,22 @@ function drawSettings(){
     for(i=0;i<sl.length;i++){
       r=swatchRect(i);var th=SHIP_THEMES[sl[i]],sel=(sl[i]===shipTheme);
       panel(r,sel?'#ffe066':th.B,sel?'#16233c':'#0a0f1c');
-      ctx.drawImage(th.icon,Math.round(r.x+r.w/2-7),r.y+5);
+      var ix=Math.round(r.x+r.w/2-7),fl=FLAME_THEMES[flameTheme];
+      ctx.drawImage(th.icon,ix,r.y+5);
+      /* the engine in the flame you have picked, as your own ship has it */
+      ctx.fillStyle=fl.O;ctx.fillRect(ix+6,r.y+5+14,1,1);ctx.fillRect(ix+8,r.y+5+14,1,1);
+      ctx.fillStyle=fl.Y;ctx.fillRect(ix+7,r.y+5+14,1,1);
       txt(th.k,r.x+r.w/2,r.y+26,sel?'#ffe066':'#7fb4e8',true);
     }
-    /* The gun's colour, in its own column. Each square shows a bullet drawn
-       exactly as the gun draws it - body plus the glint on its leading two
-       pixels - at 3x so it is big enough to judge. */
-    txt('BULLET',bullCX(),swTop-18,'#7fb4e8',true);
-    for(i=0;i<BULLET_THEMES.length;i++){
-      r=bulletRect(i);var bt=BULLET_THEMES[i],bsel=(i===bulletTheme);
-      panel(r,bsel?'#ffe066':bt.B,bsel?'#16233c':'#0a0f1c');
-      var bcx=Math.round(r.x+r.w/2)-3,bcy=r.y+5;
-      ctx.fillStyle=bt.B;ctx.fillRect(bcx,bcy,6,15);
-      ctx.fillStyle=bt.T;ctx.fillRect(bcx,bcy,6,6);
-      txt(bt.k,r.x+r.w/2,r.y+26,bsel?'#ffe066':'#7fb4e8',true);
+    /* The engine's colour, in its own column. Each square shows a flame in
+       all four of its colours - the body, the core, the white-hot heart and
+       the tail it grows at speed - so the whole range can be judged here. */
+    txt('FLAME',flameCX(),swTop-18,'#7fb4e8',true);
+    for(i=0;i<FLAME_THEMES.length;i++){
+      r=flameRect(i);var ft=FLAME_THEMES[i],fsel=(i===flameTheme);
+      panel(r,fsel?'#ffe066':ft.O,fsel?'#16233c':'#0a0f1c');
+      drawFlameIcon(ft,Math.round(r.x+r.w/2),r.y+4,2);
+      txt(ft.k,r.x+r.w/2,r.y+26,fsel?'#ffe066':'#7fb4e8',true);
     }
     r=backRect();panel(r,'#3f6490');
     drawIcon(IC_BACK,r.x+12,r.y+Math.round((r.h-9)/2),'#3f6490');
@@ -11156,7 +11739,7 @@ function render(){
     drawWall();
     drawDebris();
     drawWrecks();
-    drawGems();
+    drawGems();drawSurgeDrops();
     drawAliens();drawRocks();
     for(var p=0;p<parts.length;p++){
       var pt=parts[p];
@@ -11166,7 +11749,7 @@ function render(){
     ctx.globalAlpha=1;
     drawHoles();drawMissiles();drawBlasts();drawPlateRings();
     drawShocks();
-    drawHeals();drawDmgNums();
+    drawHeals();drawDmgNums();drawSurgeTxt();
     /* not while launching: the flying ship IS the ship until it lands, and
        two of them on screen at once is worse than none */
     if((state===PLAY||state===LEVELUP||state===SETTINGS||state===TUT||state===SALV||state===SHARD)&&!launching()){
@@ -11203,9 +11786,17 @@ function render(){
       /* Clear of the ship. It used to sit just above a line near the bottom
          of the lane; the ship holds the middle of the screen now, so at the
          old height the text was printed across it. */
+      /* COLONY INCOMING flashes, gently: three times a second it brightens
+         toward a hot pink-red and settles back, rather than dimming or
+         blinking off - so it is a bright red the whole time. */
+      var ba=ctx.globalAlpha,fl=(banner==='COLONY INCOMING');
+      if(fl){var ff=Math.pow(0.5+0.5*Math.cos(gameT*Math.PI*6),3),gb=Math.round(48+100*ff);
+        bc='rgb(255,'+gb+','+gb+')';}
       if(bk===2)txtBig(banner,W/2,H/2-54,bc,2);
       else txt(banner,W/2,H/2-50,bc,true);
+      ctx.globalAlpha=ba;
     }
+    drawRecord();
     if(testRun&&(state===PLAY||state===LEVELUP))
       /* Both ride testRun, which is what keeps them off the leaderboard, but
          they are not the same thing and the watermark should not say so.
@@ -11233,6 +11824,7 @@ function render(){
   if(state===SHARD)drawShard();
   if(state===SETTINGS)drawSettings();
   drawReadouts();
+  drawItemsPage();
 
   if(chartOn())drawChartOverlay();
   drawWTipLate();
@@ -11268,7 +11860,7 @@ function render(){
       newBest?'A NEW BEST':'BEST '+(best?best+' KILLS':'-'),
       build].concat(hull.length?[hull.join('   ')]:[]).concat([
       'LEVEL '+level+'   '+(dist/100).toFixed(1)+'KM TRAVELLED',
-      'SPACE / TAP FOR THE MENU']),'#ff5555');
+      'SPACE / TAP FOR THE MENU']),retreated?'#ff8a2b':'#ff5555');
     else overlay('ALL 100 WAVES DOWN',[
       'KILLS '+kills+'   LASTED '+timeTxt(runSecs()),
       'THIS RUN IS ON THE BOARD',
@@ -11533,6 +12125,12 @@ window.__E={s:function(){return{state:state,PLAY:PLAY,wi:wi,level:level,secs:run
     var mg=null;for(i=0;i<bullets.length;i++)if(bullets[i].w==='mg'){mg={d:bullets[i].d,pc:bullets[i].pc};break;}
     return {esc:o.slice(0,3),n:o.length,mg:mg};},
   board:function(){return {mode:LB.mode,rows:LB.rows.map(function(r){return {name:r.name,kills:r.kills,mine:isMine(r)};}),name:playerName,ship:SHIP_THEMES[shipTheme].k,msg:codeMsg,msg2:typeof codeMsg2!=='undefined'?codeMsg2:'',done:typeof codeDone!=='undefined'?codeDone:null,ask:askName,hashed:typeof myH!=='undefined'?!!myH:null};},
+  record:function(){return {t:recordT,shown:recordShown,best:best,kills:kills,probed:probed};},
+  surges:function(){return {drops:surges.map(function(d){return {id:d.id,dx:Math.round(d.x-ship.x),dy:Math.round(d.y-ship.y)};}),
+    sT:JSON.parse(JSON.stringify(sT)),repairOn:repairOn,chance:surgeChance(),upSurge:upSurge,hp:hp,hpMax:hpMax(),
+    fx:gravFx.length,txt:surgeTxt.map(function(t){return t.s;}),hot:hullHot(),fire:fireMul(),atk:atkMul(),boost:boostMul()};},
+  dropSurgeAt:function(id,dx,dy){dropSurge(id,ship.x+dx,ship.y+dy);return surges.length;},
+  giveSurge:function(id){gainSurge(id);return JSON.parse(JSON.stringify(sT));},
   gemSum:function(){var v=0,c=0,i;for(i=0;i<gems.length;i++){v+=gems[i].v;c+=gems[i].c||1;}return {n:gems.length,v:v,c:c,seen:gemsSeen,got:gemsGot,salv:salvShown()};},
   gemInfo:function(){var far=0,i;for(i=0;i<gems.length;i++)if(Math.hypot(gems[i].x-ship.x,gems[i].y-ship.y)>pickR())far++;
     return {n:gems.length,far:far,pickR:pickR(),xp:xp,lvl:level};},
@@ -11545,7 +12143,7 @@ window.__E={s:function(){return{state:state,PLAY:PLAY,wi:wi,level:level,secs:run
     if(Math.hypot(a.x-H0.x,a.y+a.t.h/2-H0.y)<=HOLE_R)n++;if(a.t.boss)boss={hp:Math.round(a.hp),max:Math.round(a.max),d:Math.round(Math.hypot(a.x-H0.x,a.y+a.t.h/2-H0.y))};}
     return {inReach:n,t:+H0.t.toFixed(2),boss:boss};},
   putAt:function(n,dx,dy,spread){var i,t=TYPES.scout;for(i=0;i<n;i++){var an=i/n*Math.PI*2;aliens.push(newAlien(t,ship.x+dx+Math.cos(an)*spread,ship.y+dy+Math.sin(an)*spread-t.h/2,0,{sh:0,list:[],drp:0,regen:0,splits:0,swift:1}));}return aliens.length;},
-  ins:function(){return {phoenixUsed:phoenixUsed,ready:phoenixReady(),hp:hp,hpMax:hpMax(),invT:invT,state:state,
+  ins:function(){return {phoenixSpent:phoenixSpent,phoenixLeft:phoenixLeft(),ready:phoenixReady(),hp:hp,hpMax:hpMax(),invT:invT,state:state,
     holes:holes.length,holeT:holeT,gap:holeGap(),opened:holesN,hole:holes[0]?{x:Math.round(holes[0].x-ship.x),y:Math.round(holes[0].y-ship.y),t:+holes[0].t.toFixed(2)}:null,head:head};},
   ultras:function(){return {radarAng:radarAng,colonyT:colonyT,colony:colony,colonyAng:colonyAng,warn:radarWarn(),
     boom:boomChance(),booms:boomN,rolls:boomRolls,shockR:shockR(),shocks:plateRings.length,blasts:blasts.length,bonus:shardBonus,lucky:shardLucky,shards:shardsGot,q:shardQ};},
@@ -11574,7 +12172,10 @@ window.__E={s:function(){return{state:state,PLAY:PLAY,wi:wi,level:level,secs:run
     page:(state===SETTINGS&&setPage===0)?pageRows().map(function(r,i){return {lab:r[0],r:pageRect(i)};}):null,
     gp:(state===SETTINGS&&setPage===3)?gpRows().map(function(r,i){return {lab:r[0],r:gpRect(i)};}):null,
     pf:(state===SETTINGS&&setPage===4)?pfRows().map(function(r,i){return {lab:r[0],r:pfRect(i)};}):null,
-    back:backRect(),state:state,setPage:setPage,
+    itemsPage:itemsOpen?{tiles:itemsSorted().map(function(it,i){return {id:it.id,r:itemTileRect(i)};}),back:itemsBackRect(),sel:itemSel}:null,
+    itemsPane:itemsPaneRect(),
+    flames:(state===SETTINGS&&setPage===1)?FLAME_THEMES.map(function(t,i){return {lab:t.k,r:flameRect(i)};}):null,flame:FLAME_THEMES[flameTheme].k,
+    back:backRect(),state:state,setPage:setPage,gear:gearRect(),confirmYes:confirmAct?confirmYes():null,confirm:confirmAct,
     unlk:state===UNLK?unlkTiles().map(function(t){return {lab:t.lab,r:t.r};}):null,
     unlkTabs:[0,1,2].map(unlkTab3Rect),unlkTab:unlkTab,unlkSel:unlkSel};},
   vel:function(){return {x:vel.x,y:vel.y,head:head,top:shipTop()};},
@@ -11857,7 +12458,7 @@ window.__E={s:function(){return{state:state,PLAY:PLAY,wi:wi,level:level,secs:run
   killBosses:function(){var n=0;
     for(var i=aliens.length-1;i>=0;i--)if(aliens[i].t.boss){killAlien(aliens[i],i);n++;}
     return n;},
-  sendBoss:function(){bossT=0.01;return bossSeen;},
+  sendBoss:function(){sendBoss();return bossSeen;},
   god:function(){invT=1e9;return invT;},
   mortal:function(){invT=0;return invT;},
   ai:function(on){autoPlay=!!on;return autoPlay;},
@@ -11974,7 +12575,7 @@ window.__E={s:function(){return{state:state,PLAY:PLAY,wi:wi,level:level,secs:run
 /* Everything above that can change a run marks it as touched. The few that
    only READ are left alone, so looking does not cost a run its place. */
 (function(){
-  var readOnly={holeTest:1,ins:1,runInfo:1,farWhere:1,ultras:1,rares:1,audio:1,s:1,vel:1,opp:1,ui:1,items:1,stats:1,shardOdds:1,escSample:1,gemInfo:1,gemSum:1,board:1,banishGeo:1,botDbg:1,botPick:1,map:1,chart:1,deck:1,mix:1,curve:1,wpn:1,near:1,kills:1,lu:1,
+  var readOnly={holeTest:1,ins:1,runInfo:1,farWhere:1,ultras:1,rares:1,audio:1,s:1,vel:1,opp:1,ui:1,items:1,stats:1,shardOdds:1,escSample:1,gemInfo:1,gemSum:1,board:1,banishGeo:1,surges:1,record:1,botDbg:1,botPick:1,map:1,chart:1,deck:1,mix:1,curve:1,wpn:1,near:1,kills:1,lu:1,
                 luBtns:1,bosses:1,head:1,shotLogGet:1,dummyHits:1,dummyHp:1,curseStats:1,
                 wstat:1,wtip:1,dealt:1,losTo:1,tut:1,wrecks:1};
   Object.keys(window.__E).forEach(function(k){
