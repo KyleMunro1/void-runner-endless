@@ -1489,7 +1489,7 @@ function bulletDmg(){return DMG*upDmg;}
 function pct(m){return Math.round((m-1)*100);}
 
 /* ================= waves ================= */
-var VERSION='V2.186';
+var VERSION='V2.194';
 var MAXWAVE=100;
 /* Difficulty is carried by HP, speed, concurrency and spawn rate rather than
    by ever-longer waves, so a late wave is savage but still finishes. */
@@ -1669,7 +1669,7 @@ var UPGRADES=[
   {id:'pierce',name:'PIERCE',        kind:'add', vals:[1,2,3,5],    w:7},
   /* Salvage only: never dealt at a level-up, never takes a mod slot. Each
      part multiplies the surge drop chance, on top of the last - salvage is
-     always rare, so a part is +15%: 1% to 1.15% to 1.32%. */
+     always rare, so a part is +15%: 0.5% to 0.575% to 0.66%. */
   {id:'surge', name:'SURGE DROP CHANCE',kind:'mult',vals:[8,15,25,40],  w:7,salvOnly:true},
   /* Bigger blasts, clouds, beams, pillars and black holes. A mod like any
      other, so it is dealt and it can be salvaged; a part is +15%, the same
@@ -3317,7 +3317,7 @@ var ITEMS=[
    art:{pal:{W:'#e6ecf2',M:'#9aa4b2',P:'#dff4ff',p:'#4fa3ff',Y:'#ffd34d',L:'#8fe9ff'},
      rows:['..WWWWWWWW..','...MYYYYM...','L..MYYYYM...','.L..MYYM....','L....MP.....','.....MP.....','L...MPPM....','.L.MPPPPM...','L..MPPPPM...','...MppppM...','..WWWWWWWW..','............']}},
   {id:'oversurge', name:'OVERSURGE',         r:1,
-   txt:'SURGES DROP 10% MORE OFTEN, AND THE 30 SECOND COOLDOWN AFTER EACH DROP IS 5 SECONDS SHORTER.',more:'EACH ONE YOU OWN: ANOTHER 10% ON TOP OF THE LAST, AND 5 SECONDS OFF THE COOLDOWN. SIX REMOVE IT.',
+   txt:'SURGES DROP 10% MORE OFTEN, AND THE 30 SECOND COOLDOWN AFTER EACH DROP IS 3 SECONDS SHORTER.',more:'EACH ONE YOU OWN: ANOTHER 10% ON TOP OF THE LAST, AND 3 SECONDS OFF THE COOLDOWN. TEN REMOVE IT.',
    art:{pal:{G:'#ffd34d',g:'#b8860b',A:'#4fe3ff',a:'#1f8fb0',W:'#ffffff',D:'#0a0f1c'},
      rows:['..........W.','...GGGGG.WWW','..GDDDDDG.W.','.GDDDADDDg..','GDDDAAADDDg.','GDDAAAAADDg.','GDDDDaDDDDg.','GDDDDADDDDg.','.GDDDaDDDg..','..gDDDDDg...','...ggggg....','............']}},
   {id:'salvzone',  name:'SALVAGE ENTHUSIAST',r:1,
@@ -3494,7 +3494,9 @@ function phoenixRise(){
   shake=Math.max(shake,7);sfx.lifeGain();
 }
 /* ---- BLACK HOLE ---- */
-var holes=[],holeT=0,HOLE_DUR=3,HOLE_R=170,HOLE_CORE=26,HOLE_AHEAD=120,HOLE_IN=0.35;
+/* V2.188: half the size it was (170 and 26). At 170 its pull already
+   reached nearly half the screen's height, and SIZE grows it from there. */
+var holes=[],holeT=0,HOLE_DUR=3,HOLE_R=85,HOLE_CORE=13,HOLE_AHEAD=120,HOLE_IN=0.35;
 /* 20, 15, 10, then 5 - the fourth copy is the last that helps */
 function holeGap(){return Math.max(5,20-5*Math.max(0,(itemN.blackhole||0)-1));}
 var holeSnd=safeAudio(function(){beep(70,0.9,0.08,'sawtooth',30);burstNoise(0.6,0.06,300,60,0,'lowpass');});
@@ -3855,9 +3857,25 @@ function drawIconK(icon,x,y,col,k){
    upgrade cards, and never pierce: the rounds are too small. */
 var escorts=[],ESC_K=0.1,ESC=null;
 var ESC_ROWS=['....S....','...SIS...','...SIS...','..SSISS..','.SSsIsSS.','SSs.s.sSS','S..sss..S','...E.E...'];
+/* the two engine pixels in the colour of YOUR flame - baked again when
+   the flame colour changes */
+var ESC_KEY='';
 function escSprite(){
-  if(!ESC)ESC=rotorMake(mk(ESC_ROWS),true);
+  if(!ESC||ESC_KEY!==FLAME_OR){ESC=rotorMake(mk(ESC_ROWS,{E:FLAME_OR}),true);ESC_KEY=FLAME_OR;}
   return ESC;
+}
+/* Where each pair flies, as (out to the side, ahead) from the ship's
+   middle, mirrored left and right. The first pair right beside you, the
+   second just ahead of them, the third just behind; then a pair either side
+   of the nose and a pair either side of the tail - filling the space between
+   the hull and where the pillars run (40 out) without touching either. Past
+   that they go round the outside of the pillars, beside, ahead, behind. */
+var ESC_SLOTS=[[24,0],[24,14],[24,-14],[11,27],[11,-27],
+               [54,0],[54,16],[54,-16],[42,34],[42,-34],[24,48],[24,-48]];
+function escSlot(rank){
+  if(rank<ESC_SLOTS.length)return ESC_SLOTS[rank];
+  var j=rank-ESC_SLOTS.length;                  /* more than anyone will have: keep going out */
+  return [68+14*Math.floor(j/3),[0,18,-18][j%3]];
 }
 function updateEscorts(dt){
   var n=2*itemN.support,i,e,hd=headDrawn(),fx=Math.cos(hd),fy=Math.sin(hd),rx=-fy,ry=fx,
@@ -3870,8 +3888,9 @@ function updateEscorts(dt){
   if(respawnT<=0)tg=pickClosest(true);
   for(i=0;i<escorts.length;i++){
     e=escorts[i];
-    tx=ship.x+rx*(25+e.rank*13)*e.side-fx*(3+e.rank*7);
-    ty=ship.y+ry*(25+e.rank*13)*e.side-fy*(3+e.rank*7);
+    var sl=escSlot(e.rank);
+    tx=ship.x+rx*sl[0]*e.side+fx*sl[1];
+    ty=ship.y+ry*sl[0]*e.side+fy*sl[1];
     e.x+=(tx-e.x)*k;e.y+=(ty-e.y)*k;
     if(!tg){e.ang=hd;e.t=Math.max(e.t-dt,0);continue;}
     e.ang=Math.atan2((tg.y+tg.t.h/2)-e.y,tg.x-e.x);
@@ -3886,8 +3905,13 @@ function updateEscorts(dt){
 }
 function drawEscorts(){
   if(!escorts.length)return;
-  var P=escSprite(),i,e;
-  for(i=0;i<escorts.length;i++){e=escorts[i];rotorDraw(P,e.ang,Math.round(e.x),Math.round(e.y));}
+  var P=escSprite(),i,e,bx,by,fl;
+  for(i=0;i<escorts.length;i++){e=escorts[i];
+    /* a flicker of your flame off the tail, under the ship */
+    bx=-Math.cos(e.ang);by=-Math.sin(e.ang);fl=(Math.sin(gameT*31+i*1.7)>0)?1:0;
+    ctx.fillStyle=FLAME_YE;ctx.fillRect(Math.round(e.x+bx*5),Math.round(e.y+by*5),1,1);
+    ctx.fillStyle=FLAME_OR;ctx.fillRect(Math.round(e.x+bx*(6+fl)),Math.round(e.y+by*(6+fl)),1,1);
+    rotorDraw(P,e.ang,Math.round(e.x),Math.round(e.y));}
 }
 
 /* ---- ATTRACTION DEVICE ----
@@ -3913,11 +3937,13 @@ function drawAttract(){drawGravFx();}
    After one drops there is a cooldown: SURGE_CD seconds in which no kill can
    drop another, then the chance is back to what it was. With a hundred
    aliens dying a minute deep in a run, 1% a kill was a surge nearly all the
-   time. Each OVERSURGE takes SURGE_CD_STEP seconds off it; six take it away.
+   time. Each OVERSURGE takes SURGE_CD_STEP seconds off it; ten take it away
+   (it was 5 seconds and six until V2.194).
    Each is a capsule with its own picture, and none of the pictures is used
    by anything else in the game, even where the idea is close: the ATTRACTION
    DEVICE is a magnet, the surge is four arrows falling inward. */
-var SURGE_BASE=0.01,SURGE_T=15,SURGE_INV_T=10,SURGE_PICK=16,SURGE_CD=30,SURGE_CD_STEP=5;
+/* V2.193: half a percent a kill, down from 1% */
+var SURGE_BASE=0.005,SURGE_T=15,SURGE_INV_T=10,SURGE_PICK=16,SURGE_CD=30,SURGE_CD_STEP=3;
 var SURGES=[
   {id:'attract',name:'ATTRACTION SURGE',     col:'#b48cff',hi:'#efe4ff',rows:['...M...M...','....M.M....','.....M.....','M.........M','.M..LLL..M.','..M.LLL.M..','.M..LLL..M.','M.........M','.....M.....','....M.M....','...M...M...']},
   {id:'xp',     name:'XP SURGE',             col:'#19d0c8',hi:'#c8fff8',rows:['.....M.....','....M.M....','...M...M...','..M..L..M..','.M..LLL..M.','M..LLLLL..M','.M..LLL..M.','..M..L..M..','...M...M...','....M.M....','.....M.....']},
@@ -3938,12 +3964,12 @@ function surgeReset(){
   upSurge=1;gravFx=[];surgeTxt=[];invPh=0;surgeCdT=0;
 }
 function surgeById(id){for(var i=0;i<SURGES.length;i++)if(SURGES[i].id===id)return SURGES[i];return null;}
-/* 1%, then OVERSURGE and the SURGE CHANCE parts each multiply it: one
-   OVERSURGE is 1.1%, two are 1.21%. */
-/* how many times the starting 1% the chance now is */
+/* 0.5%, then OVERSURGE and the SURGE CHANCE parts each multiply it: one
+   OVERSURGE is 0.55%, two are 0.605%. */
+/* how many times the starting 0.5% the chance now is */
 function surgeMul(){return Math.pow(1.1,itemN.oversurge||0)*upSurge;}
 function surgeChance(){return SURGE_BASE*surgeMul();}
-/* the cooldown after a drop: 30s, 5s less per OVERSURGE, none at six */
+/* the cooldown after a drop: 30s, 3s less per OVERSURGE, none at ten */
 function surgeCd(){return Math.max(0,SURGE_CD-SURGE_CD_STEP*(itemN.oversurge||0));}
 /* surgeChance is the chance when nothing is cooling down - it is what the
    salvage card shows. While the cooldown runs, a kill cannot drop one. */
@@ -6686,7 +6712,7 @@ function pctTxt(m){return Math.round((m-1)*100)+'%';}
 /* what a weapon card says under its name: what the gun does, in a line */
 var WCARD_LINE={shotgun:'SHORT CONE WHERE YOU FLY',missile:'HOMING, BLASTS AN AREA',
                 sniper:'TOUGHEST TARGET, HITS HARD',mg:'CLOSEST TARGET, FAST',
-                laser:'BEAM ON TOUGHEST TARGET',pillar:'ORBITING RODS THAT RAM',gas:'GREEN CLOUD BEHIND YOU'};
+                laser:'BEAM ON TOUGHEST TARGET',pillar:'ORBITING RODS THAT RAM',gas:'RED CLOUD BEHIND YOU'};
 /* What one gun has now and what this card takes it to: the mods and its
    own upgrades together, because that is the number it fires with. */
 function wupDetail(id,k,r){
@@ -6698,6 +6724,8 @@ function wupDetail(id,k,r){
   if(k==='dmg')return wDmg(id).toFixed(2)+'x \u2192 '+(wDmg(id)+v/100).toFixed(2)+'x';
   if(k==='crit')return wCrit(id)+'% \u2192 '+Math.min(PCT_FULL,wCrit(id)+v)+'%';
   if(k==='critd')return wCritD(id).toFixed(2)+'x \u2192 '+(wCritD(id)+v/100).toFixed(2)+'x';
+  if(k==='size')return pctTxt(wSize(id))+' \u2192 '+pctTxt(wSize(id)+v/100);
+  if(k==='dur')return pctTxt(wDur(id))+' \u2192 '+pctTxt(wDur(id)+v/100);
   return wPierce(id)+' \u2192 '+(wPierce(id)+v)+'  ALIENS';
 }
 function cardDetail(c){
@@ -7702,15 +7730,15 @@ var WEAPONS={
            lines:['UNDER THE WINGS, LEFT THEN','RIGHT. HOMING, AND THEY BLAST','EVERYTHING NEAR WHAT THEY HIT.']},
   sniper: {id:'sniper', name:'SNIPER',          short:'SNIPER',  col:'#9b4dff',
            lines:['ON THE BACK. VERY SLOW. AIMS','AT THE TOUGHEST TARGET ON','SCREEN. HITS HARDER THAN ANY.']},
-  /* a red leaning pink - redder than the missiles' salmon, never the overheat's orange */
-  laser:  {id:'laser',  name:'LASER',           short:'LASER',   col:'#ff2b5e',
+  /* neon green, asked for by name; overheated it glows orange */
+  laser:  {id:'laser',  name:'LASER',           short:'LASER',   col:'#39ff14',
            lines:['IN FRONT OF THE TURRET. BEAMS','THE TOUGHEST TARGET, HARDER','THE LONGER IT HOLDS. OVERHEATS.']},
   /* steel, like the rods themselves */
   pillar: {id:'pillar', name:'ORBITAL PILLAR',  short:'PILLARS', col:'#a9c1dd',
            lines:['METAL RODS CIRCLE YOUR SHIP.','EACH RAMS AN ALIEN, KNOCKS IT','BACK, BREAKS, THEN REBUILDS.']},
-  /* a toxic yellow-green */
-  gas:    {id:'gas',    name:'TOXIC GAS',       short:'GAS',     col:'#8fd629',
-           lines:['A GREEN CLOUD LEFT BEHIND YOU','EVERY FEW SECONDS. ANYTHING IN','IT TAKES DAMAGE EVERY SECOND.']}
+  /* a red leaning pink - the laser's old colour */
+  gas:    {id:'gas',    name:'TOXIC GAS',       short:'GAS',     col:'#ff2b5e',
+           lines:['A RED CLOUD LEFT BEHIND YOU','EVERY FEW SECONDS. ANYTHING IN','IT TAKES DAMAGE EVERY SECOND.']}
 };
 var W_ORDER=['mg','shotgun','missile','sniper','laser','pillar','gas'];
 function hasW(id){return loadW.indexOf(id)>=0;}
@@ -7728,16 +7756,21 @@ function hasW(id){return loadW.indexOf(id)>=0;}
    so a gun is no likelier to come up than a mod. Which stat it carries is
    decided when it is dealt, evenly between the stats that gun can still
    use - so not CRIT CHANCE once that gun is already at 100%. */
-var WUP_STATS=['fire','dmg','crit','critd','pierce'];
+var WUP_STATS=['fire','dmg','crit','critd','pierce','size','dur'];
 var WUP={fire:  {name:'FIRE RATE',  vals:[8,14,22,38]},
          dmg:   {name:'DAMAGE',     vals:[9,16,27,45]},
          crit:  {name:'CRIT CHANCE',vals:[5,8,14,22]},
          critd: {name:'CRIT DAMAGE',vals:[15,27,42,68]},
-         pierce:{name:'PIERCE',     vals:[1,2,3,5]}};
+         pierce:{name:'PIERCE',     vals:[1,2,3,5]},
+         /* only the guns these do something for: SIZE for the four whose
+            reach is an area, DURATION for the two that last */
+         size:  {name:'SIZE',       vals:[10,18,28,45]},
+         dur:   {name:'DURATION',   vals:[10,18,28,45]}};
+var WSIZE_ON={missile:1,laser:1,pillar:1,gas:1},WDUR_ON={laser:1,gas:1};
 /* what the card calls the gun: the full name where it fits beside the stat */
 var WUP_NAME={mg:'MACHINE GUN',shotgun:'SHOTGUN',missile:'MISSILE',sniper:'SNIPER',laser:'LASER',pillar:'ORBITAL PILLAR',gas:'TOXIC GAS'};
 var wst={};
-function wstBlank(){return {fire:0,dmg:0,crit:0,critd:0,pierce:0,n:0};}
+function wstBlank(){return {fire:0,dmg:0,crit:0,critd:0,pierce:0,size:0,dur:0,n:0};}
 function wstReset(){wst={};for(var i=0;i<W_ORDER.length;i++)wst[W_ORDER[i]]=wstBlank();}
 wstReset();
 function wS(id){return wst[id]||(wst[id]=wstBlank());}
@@ -7746,6 +7779,9 @@ function wFire(id){return upFire+wS(id).fire;}
 function wDmg(id){return upDmg+wS(id).dmg;}
 function wCrit(id){return Math.min(PCT_FULL,upCrit+wS(id).crit);}
 function wCritD(id){return upCritD+wS(id).critd;}
+/* SIZE and DURATION for one gun: the ship's own, plus that gun's cards */
+function wSize(id){return sizeMul()+wS(id).size;}
+function wDur(id){return durMul()+wS(id).dur;}
 /* no pierce: the missiles blast, the laser is one beam on one target, and a
    pillar is spent on the one thing it hits */
 function noPierce(id){return id==='missile'||id==='laser'||id==='pillar'||id==='gas';}
@@ -7774,6 +7810,8 @@ function wStats(id){
   var o=[],i,k;
   for(i=0;i<WUP_STATS.length;i++){k=WUP_STATS[i];
     if(k==='pierce'&&noPierce(id))continue;
+    if(k==='size'&&!WSIZE_ON[id])continue;
+    if(k==='dur'&&!WDUR_ON[id])continue;
     if(k==='crit'&&wCrit(id)>=PCT_FULL)continue;
     o.push(k);}
   return o;
@@ -7799,12 +7837,14 @@ function wupGrant(id,k,r,second){
    MG 100 one / 100 crowd. Shotgun at 0.9 a pellet was 77 / 108 - less than
    the gun that needs nothing from you, for a gun that only works when you
    fly straight at the thing - so 1.2. Sniper at 18 a round was 60 / 105;
-   22. Missiles stay where they were, 38 / 246: poor on one, huge on many. */
+   22. Missiles stay where they were, 38 / 246: poor on one, huge on many.
+   V2.188: the sniper was still under the machine gun on one tough target
+   (88 against 100), which is the one job it has, so 22 became 30. */
 var SG_PELLETS=8,SG_CONE=0.70,SG_RANGE=125,SG_SPD=Math.round(330*VS),SG_DMG=1.2,
     SG_GAP=0.14,SG_RELOAD=1.15;
 var MS_GAP=1.4,MS_DMG=5,MS_BLAST=40,MS_DROP=0.24,MS_SPD=Math.round(320*VS),
     MS_ACC=900,MS_TURN=5.5,MS_LIFE=3.2;
-var SN_GAP=2.5,SN_DMG=22,SN_SPD=Math.round(820*VS),SN_TURN=7,SN_READY=0.035;
+var SN_GAP=2.5,SN_DMG=30,SN_SPD=Math.round(820*VS),SN_TURN=7,SN_READY=0.035;
 /* ---- the laser ----
    One solid beam, on the toughest thing on screen, held there until it is
    dead. It fires LS_HEAT seconds, overheats, and cools LS_COOL before it
@@ -7828,9 +7868,9 @@ var SN_GAP=2.5,SN_DMG=22,SN_SPD=Math.round(820*VS),SN_TURN=7,SN_READY=0.035;
    lands, rising to full over LS_RAMP. It is the gun for the one big thing
    that has to die, not for sweeping a swarm. */
 var LS_DPS=19,LS_HEAT=3,LS_COOL=2,LS_MOUNT=8,LS_TIP=12,LS_TURN=9,LS_READY=0.06,
-    LS_TICK=0.1,LS_LOSE=0.5,LS_NUM=0.25,LS_COL='#ff2b5e',LS_CORE='#ffe2ea',
+    LS_TICK=0.1,LS_LOSE=0.5,LS_NUM=0.25,LS_COL='#39ff14',LS_CORE='#eaffdf',
     LS_MIN=0.25,LS_RAMP=0.8;
-function lsBlank(){return {heat:0,over:false,on:false,aim:-Math.PI/2,tg:null,tick:0,lose:0,ramp:0,side:[],
+function lsBlank(){return {heat:0,over:false,on:false,aim:-Math.PI/2,tg:null,tick:0,lose:0,ramp:0,side:[],ghosts:[],ghostT:0,
                            num:0,numT:0,numCrit:false,smokeT:0,puffs:[]};}
 /* ---- ORBITAL PILLAR ----
    Metal rods circling the ship. One to start; every 10% of fire rate the
@@ -7844,9 +7884,8 @@ function lsBlank(){return {heat:0,over:false,on:false,aim:-Math.PI/2,tg:null,tic
    Spacing: whatever is standing is spread evenly round the ring - two sit
    opposite, three make a triangle - and when one breaks or comes back the
    rest slide round to even gaps again rather than jumping. A rebuilt one
-   comes back into the widest gap. The ring keeps its size from the maximum
-   count, not from how many are up, so breakages do not pull it in; it only
-   grows when there are enough of them that they would otherwise touch.
+   comes back into the widest gap. The ring is the same size however many
+   there are (only SIZE moves it out); past about twenty they overlap.
    One pillar at 150 a hit every 2.5 seconds is 60 a second at most, and
    only while things keep walking into it - measured at wave 12 with the
    ship sitting still it came to about 40, the machine gun about 73. Four
@@ -7859,8 +7898,10 @@ function plMax(){return 1+Math.floor((wFire('pillar')-1)*10+1e-6);}
 /* SIZE: bigger rods, so the ring moves out by as much as they grew - the
    space between them and the hull stays the same - and needs more room
    between neighbours before it widens */
-function plRadius(n){var z=sizeMul(),r0=PL_R+PL_HH*(z-1),g=PL_GAP*z;
-  return n<2?r0:Math.max(r0,g/(2*Math.sin(Math.PI/n)));}
+/* V2.188: the ring no longer widens to stop them touching - it would have
+   run off the screen past about 54 pillars at +50% SIZE. However many there
+   are, they sit on the same ring, evenly spread, and overlap if they must. */
+function plRadius(n){var z=wSize('pillar');return PL_R+PL_HH*(z-1);}
 function plRebuild(){return PL_REBUILD/Math.max(0.1,fireMul());}
 /* ---- TOXIC GAS ----
    Every GS_GAP seconds (shortened by fire rate) a cloud is let go just
@@ -7876,7 +7917,7 @@ function plRebuild(){return PL_REBUILD/Math.max(0.1,fireMul());}
    by the autopilot at wave 12, 99 to the machine gun's 89. It pays the
    pilot who drags the crowd through it. */
 var GS_GAP=2.5,GS_LIFE=4,GS_FADE=1,GS_GROW=0.35,GS_R=24,GS_BACK=22,GS_DMG=3.5,GS_TICK=1,GS_MOUNT=11,
-    GS_COL='#8fd629',GS_DK='#3d7a14',GS_MD='#6cbf2a',GS_LT='#b6f05a';
+    GS_COL='#ff2b5e',GS_DK='#7a1030',GS_MD='#d8234f',GS_LT='#ff8fad';
 function gsBlank(){return {t:0.6,clouds:[]};}
 var gsHits=0,gsDealt=0;                   /* tallies, for the tests */
 function gsGap(extra){return GS_GAP/Math.max(0.1,wFire('gas')+(extra||0));}
@@ -7884,6 +7925,7 @@ var wpn={shotgun:{t:0,left:0,gap:0},missile:{t:0,side:1},sniper:{t:0,aim:-Math.P
 var missiles=[],blasts=[];
 function wpnReset(){
   wpn={shotgun:{t:0,left:0,gap:0},missile:{t:0,side:1},sniper:{t:0,aim:-Math.PI/2},laser:lsBlank(),pillar:plBlank(),gas:gsBlank()};
+  snWaves=[];
   missiles=[];blasts=[];
 }
 /* where the laser sits on the hull and where its beam leaves, in the world */
@@ -7907,7 +7949,7 @@ function lsFlush(a){
    beam passes through it, tick for tick, at the beam's warmth then; the
    lock, the warm-up and the overheat are still all about the target. */
 var LS_HW=1.5;
-function lsHalf(){return LS_HW*sizeMul();}
+function lsHalf(){return LS_HW*wSize('laser');}
 function laserCross(t,base){
   var L=wpn.laser,m=lsMount(),sa=L.aim,x0=m.x+Math.cos(sa)*LS_TIP,y0=m.y+Math.sin(sa)*LS_TIP,
       x1=t.x,y1=t.y+t.t.h/2,dx=x1-x0,dy=y1-y0,l2=dx*dx+dy*dy,hw=lsHalf(),i,a,u,px,py,cr,hr;
@@ -7973,7 +8015,7 @@ function firePillars(dt){
   if(n&&Math.abs(P.ps[0].o)>TAU*4){var sh0=Math.floor(P.ps[0].o/TAU)*TAU;for(i=0;i<n;i++)P.ps[i].o-=sh0;}
   for(i=0;i<n;i++)P.ps[i].t+=dt;
   /* contact: the rod against the alien's box */
-  var hw=PL_HW*sizeMul(),hh=PL_HH*sizeMul();
+  var hw=PL_HW*wSize('pillar'),hh=PL_HH*wSize('pillar');
   for(i=P.ps.length-1;i>=0;i--){
     q=plPos(P,P.ps[i]);
     for(j=aliens.length-1;j>=0;j--){
@@ -8034,7 +8076,7 @@ function plSprite(k){
    6 wide and 14 tall at 100% SIZE. */
 function drawPillars(){
   if(!hasW('pillar')||respawnT>0)return;
-  var P=wpn.pillar,i,p,an,x,y,f,a0=ctx.globalAlpha,cx=shipPX(),cy=shipPY(),ph,k,z=sizeMul(),
+  var P=wpn.pillar,i,p,an,x,y,f,a0=ctx.globalAlpha,cx=shipPX(),cy=shipPY(),ph,k,z=wSize('pillar'),
       dw=Math.round(8*z),dh=Math.round(16*z);
   for(i=0;i<P.ps.length;i++){
     p=P.ps[i];an=P.rot+p.o;
@@ -8051,8 +8093,8 @@ function drawPillars(){
 /* a cloud: where it is, how old, its puffs (offset, size, drift phase),
    and each alien's own clock for its next tick */
 function gsRelease(){
-  var G=wpn.gas,hd=headDrawn()+Math.PI,sz=sizeMul(),bk=GS_BACK+GS_R*(sz-1)*0.5,
-      c={x:ship.x+Math.cos(hd)*bk,y:ship.y+Math.sin(hd)*bk,s:sz,life:GS_LIFE*durMul(),
+  var G=wpn.gas,hd=headDrawn()+Math.PI,sz=wSize('gas'),bk=GS_BACK+GS_R*(sz-1)*0.5,
+      c={x:ship.x+Math.cos(hd)*bk,y:ship.y+Math.sin(hd)*bk,s:sz,life:GS_LIFE*wDur('gas'),
       t:0,spin:Math.random()*Math.PI*2,puffs:[],clk:new Map()},i,a,d;
   for(i=0;i<10;i++){a=Math.random()*Math.PI*2;d=i===0?0:GS_R*(0.25+Math.random()*0.42);
     c.puffs.push({a:a,d:d,r:GS_R*(0.36+Math.random()*0.2),ph:Math.random()*Math.PI*2,lt:Math.random()<0.4});}
@@ -8101,7 +8143,7 @@ function gasHit(a,j){
   if(a.hp<=0)killAlien(a,j);
 }
 /* Chunky discs, two pixels to a step like the sprites, made once per size
-   and colour and stamped. A cloud is ten of them in three greens drifting
+   and colour and stamped. A cloud is ten of them in three reds drifting
    round its middle, see-through so where they overlap it thickens. */
 var gsDiscs={};
 function gsDisc(r,col){
@@ -8163,7 +8205,7 @@ function fireLaser(dt){
     L.on=!!(t&&clear&&Math.abs(angDiff(want,L.aim))<LS_READY);
     if(L.on){
       if(!was){sfx.laser();shots++;L.ramp=0;L.tick=LS_TICK;}
-      L.heat+=dt/(LS_HEAT*durMul());       /* DURATION: longer before it overheats */
+      L.heat+=dt/(LS_HEAT*wDur('laser'));       /* DURATION: longer before it overheats */
       L.ramp=Math.min(1,L.ramp+dt/LS_RAMP);
       L.tick-=dt;
       while(L.on&&L.tick<=0){L.tick+=LS_TICK;laserTick(t);}
@@ -8266,7 +8308,7 @@ function fireWeapons(dt){
     }
   }
   /* ---- laser: holds a beam on the toughest target, then cools ---- */
-  if(hasW('laser'))fireLaser(dt);
+  if(hasW('laser')){fireLaser(dt);lsGhosts(dt);}
   /* ---- orbital pillars: ram whatever they meet, break, rebuild ---- */
   if(hasW('pillar'))firePillars(dt);
   /* ---- toxic gas: a cloud left behind every few seconds ---- */
@@ -8422,6 +8464,7 @@ function updateBulletsInner(dt){
     bu=bullets[b];
     var ox=bu.x,oy=bu.y;
     bu.x+=bu.vx*dt;bu.y+=bu.vy*dt;
+    if(bu.w==='sn')snWake(bu,ox,oy);
     if(bu.ttl>0){bu.ttl-=dt;if(bu.ttl<=0){
       burst(bu.x,bu.y,1,'#8a6a3a',0.4);bullets.splice(b,1);continue;}}
     /* they die at the edge of what you can see, in every direction */
@@ -8443,7 +8486,7 @@ function updateBulletsInner(dt){
         hr=applyHit(a,dv);
         if(hr.absorbed>0)burst(fx,fy,3,'#19d0c8',1.1);
         a.fl=0.07;hits++;
-        burst(fx,fy,cr?4:2,cr?'#ffd34d':(BULLET_COL[bu.w]||BULLET_COL.mg)[1],cr?1.2:0.9);
+        burst(fx,fy,cr?4:2,cr?'#ffd34d':bu.w==='esc'?FLAME_YE:(BULLET_COL[bu.w]||BULLET_COL.mg)[1],cr?1.2:0.9);
         addDmgNum(a.x,fy,hr.dealt>0?hr.dealt:hr.absorbed,cr,a.t.w/2);
         if(bu.w!=='esc'){boomRolls++;if(Math.random()<boomChance())booms.push([fx,fy,bu.d*BOOM_K,bu.cc,bu.cm]);}
         if(a.hp<=0){killAlien(a,i);i--;}else sfx.hit();
@@ -8504,14 +8547,16 @@ function updateMissiles(dt){
       for(i=0;i<rocks.length;i++){
         if(Math.hypot(fx-rocks[i].x,fy-rocks[i].y)<rocks[i].r+2){mi.x=fx;mi.y=fy;boom=true;break;}}
     }
-    if(boom){missiles.splice(j,1);explode(mi.x,mi.y,mi.d,mi.cc,mi.cm);}
+    if(boom){missiles.splice(j,1);explode(mi.x,mi.y,mi.d,mi.cc,mi.cm,wSize('missile'));}
   }
 }
 /* Everything solid inside the blast takes the full hit - measured to the
    nearest edge of its sprite, so a big one only has to be grazed. One crit
    roll for the whole blast. */
-function explode(x,y,dmg,cc,cm){
-  var cr=critRoll(cc),dv=dmg*(cr?cm:1),i,a,cx,cy,hr,m,rk,R=MS_BLAST*sizeMul();   /* SIZE */
+function explode(x,y,dmg,cc,cm,sz){
+  /* SIZE: a missile's own (the ship's plus its cards); EXPLOSIVE ROUNDS
+     pass none and take the ship's */
+  var cr=critRoll(cc),dv=dmg*(cr?cm:1),i,a,cx,cy,hr,m,rk,R=MS_BLAST*(sz||sizeMul());
   for(i=aliens.length-1;i>=0;i--){
     a=aliens[i];if(!a||!a.solid)continue;
     cx=Math.max(a.x-a.t.w/2,Math.min(a.x+a.t.w/2,x));
@@ -8532,6 +8577,51 @@ function explode(x,y,dmg,cc,cm){
 var BLAST_T=0.28;
 function updateBlasts(dt){
   for(var i=blasts.length-1;i>=0;i--){blasts[i].t+=dt;if(blasts[i].t>BLAST_T)blasts.splice(i,1);}
+  for(i=snWaves.length-1;i>=0;i--){snWaves[i].t+=dt;if(snWaves[i].t>SN_WAVE_T)snWaves.splice(i,1);}
+}
+/* ---- the sniper round's wake ----
+   A round that fast should look like it is tearing the air: every
+   SN_WAVE_GAP of its flight it leaves a pressure wave - a pair of arcs
+   either side of its path, like ripples off a bow, that swell out and fade
+   over SN_WAVE_T - and a thin streak of disturbed air joining them that
+   fades a little faster. Pale lavender and white, faint: air, not light. */
+var snWaves=[],SN_WAVE_GAP=20,SN_WAVE_T=0.42,SN_WAVE_R=14;
+function snWake(bu,ox,oy){
+  var d=Math.hypot(bu.x-ox,bu.y-oy),k,an=Math.atan2(bu.vy,bu.vx);
+  if(d<=0)return;
+  bu.wd=(bu.wd||0)+d;
+  while(bu.wd>=SN_WAVE_GAP){
+    bu.wd-=SN_WAVE_GAP;k=1-bu.wd/d;           /* where along this step it falls */
+    var x=ox+(bu.x-ox)*k,y=oy+(bu.y-oy)*k;
+    snWaves.push({x:x,y:y,px:bu.wx===undefined?x:bu.wx,py:bu.wy===undefined?y:bu.wy,a:an,t:0,
+                  g:0.75+Math.random()*0.5});      /* no two quite alike */
+    bu.wx=x;bu.wy=y;
+  }
+  if(snWaves.length>160)snWaves.splice(0,snWaves.length-160);
+}
+function drawSnWaves(){
+  var i,w,f,r,k,n,s,an,a0=ctx.globalAlpha,ln,q;
+  for(i=0;i<snWaves.length;i++){
+    w=snWaves[i];f=w.t/SN_WAVE_T;
+    /* the streak back to the last wave */
+    if(f<0.6){ctx.globalAlpha=a0*0.22*(1-f/0.6);ctx.fillStyle='#e3c8ff';
+      ln=Math.hypot(w.x-w.px,w.y-w.py);n=Math.max(1,Math.round(ln));
+      for(q=0;q<n;q++)ctx.fillRect(Math.round(w.px+(w.x-w.px)*q/n),Math.round(w.py+(w.y-w.py)*q/n),1,1);}
+    /* the two arcs, swelling out either side of the path */
+    r=2+SN_WAVE_R*w.g*Math.sqrt(f);
+    ctx.globalAlpha=a0*0.3*(1-f)*(1-f*0.3);
+    for(s=-1;s<=1;s+=2){
+      n=Math.max(4,Math.round(r*1.2));
+      for(k=0;k<=n;k++){
+        /* raked well back, so the pairs read as a cone of pushed air
+           trailing the round rather than a chain of rings */
+        an=w.a+Math.PI+s*(Math.PI/2-0.75)+(k/n-0.5)*1.0;
+        ctx.fillStyle=k%3===0?'#ffffff':'#c9a8ff';
+        ctx.fillRect(Math.round(w.x+Math.cos(an)*r),Math.round(w.y+Math.sin(an)*r),1,1);
+      }
+    }
+  }
+  ctx.globalAlpha=a0;
 }
 /* the blast's reach drawn as a ring of whole pixels, growing out to it */
 function drawBlasts(){
@@ -8574,9 +8664,10 @@ function drawBullets(){
       continue;
     }
     if(bu.w==='esc'){
-      /* the escorts' mini rounds: a grey pip and a pixel behind */
-      ctx.fillStyle='#8a93a0';ctx.fillRect(Math.round(bu.x-bdx*2),Math.round(bu.y-bdy*2),1,1);
-      ctx.fillStyle='#e6ebf2';ctx.fillRect(Math.round(bu.x),Math.round(bu.y),1,1);
+      /* the escorts' mini rounds, in the colour of your flame: a bright pip
+         and a pixel of the flame's orange behind */
+      ctx.fillStyle=FLAME_OR;ctx.fillRect(Math.round(bu.x-bdx*2),Math.round(bu.y-bdy*2),1,1);
+      ctx.fillStyle=FLAME_YE;ctx.fillRect(Math.round(bu.x),Math.round(bu.y),1,1);
       continue;
     }
     if(bu.w==='sn'){
@@ -9598,7 +9689,7 @@ function bakeTurrets(){
     [14,14,4,4,ST_K],[15,15,2,2,ST_D],
     [14,14,1,1,null],[17,14,1,1,null],[14,17,1,1,null],[17,17,1,1,null],
     [17,15,12,1,ST_M],[17,16,12,1,ST_D],[19,13,4,1,ST_D],[28,14,2,4,ST_K]]),false);
-  /* the toxic gas: a small tank lying across the tail, a green window
+  /* the toxic gas: a small tank lying across the tail, a coloured window
      showing what is in it, end caps, and a nozzle pointing back where the
      clouds come out. Drawn the way the ship faces; it does not turn. */
   TUR_GS=rotorMake(turretSrc(20,[
@@ -9687,9 +9778,37 @@ function drawTurrets(px,py){
    the lens to the middle of the target, flickering faintly; a flare where it
    leaves and a bigger one where it lands. Drawn under the ship, over the
    aliens. */
+/* The afterimage: every LS_GH_EVERY the beam leaves a faint copy of itself
+   where it is, which fades over LS_GH_T - very slight, enough that a beam
+   swinging from one target to the next smears a little, and one that stops
+   leaves a breath of itself behind. Only the solid line, thin, no glow. */
+var LS_GH_T=0.22,LS_GH_EVERY=0.03,LS_GH_A=0.16;
+function lsGhosts(dt){
+  var L=wpn.laser,i,g;
+  for(i=L.ghosts.length-1;i>=0;i--){g=L.ghosts[i];g.t+=dt;if(g.t>=LS_GH_T)L.ghosts.splice(i,1);}
+  L.ghostT-=dt;
+  if(!L.on||!L.tg||L.ghostT>0)return;
+  L.ghostT=LS_GH_EVERY;
+  var t=L.tg,hd=headDrawn(),mx=ship.x+Math.cos(hd)*LS_MOUNT,my=ship.y+Math.sin(hd)*LS_MOUNT,sa=L.aim;
+  L.ghosts.push({x0:mx+Math.cos(sa)*LS_TIP,y0:my+Math.sin(sa)*LS_TIP,x1:t.x,y1:t.y+t.t.h/2,
+                 w:(L.ramp<0.5?1:1.5)*wSize('laser'),t:0});
+  if(L.ghosts.length>12)L.ghosts.shift();
+}
+var lsGhostOff=false;                    /* a test turns them off to compare */
+function drawLaserGhosts(){
+  var L=wpn.laser,i,g,f,a0=ctx.globalAlpha;
+  if(!L.ghosts.length||lsGhostOff)return;
+  ctx.fillStyle=LS_COL;
+  for(i=0;i<L.ghosts.length;i++){g=L.ghosts[i];f=1-g.t/LS_GH_T;
+    ctx.save();ctx.translate(g.x0,g.y0);ctx.rotate(Math.atan2(g.y1-g.y0,g.x1-g.x0));
+    ctx.globalAlpha=a0*LS_GH_A*f;ctx.fillRect(0,-g.w,Math.hypot(g.x1-g.x0,g.y1-g.y0),g.w*2);
+    ctx.restore();}
+  ctx.globalAlpha=a0;
+}
 function drawLaser(){
   if(!hasW('laser'))return;
   var L=wpn.laser,t=L.tg,q,pf,sz,a1=ctx.globalAlpha;
+  drawLaserGhosts();
   for(q=0;q<L.puffs.length;q++){pf=L.puffs[q];sz=2+Math.round(pf.t/LS_PUFF*3);
     ctx.globalAlpha=a1*0.6*(1-pf.t/LS_PUFF);ctx.fillStyle=q%2?'#9aa3b0':'#6e7682';
     ctx.fillRect(Math.round(pf.x-sz/2),Math.round(pf.y-sz/2),sz,sz);}
@@ -9703,7 +9822,7 @@ function drawLaser(){
   ctx.fillStyle=LS_COL;
   /* thin when it lands, the glow swelling out to full as it warms up;
      SIZE (z) makes every layer of it wider */
-  var rp=L.ramp,z=sizeMul(),gw=(1.5+3*rp)*z,sw=(rp<0.5?1:1.5)*z,mw=(1.5+rp)*z,cw=Math.max(1,Math.round(z));
+  var rp=L.ramp,z=wSize('laser'),gw=(1.5+3*rp)*z,sw=(rp<0.5?1:1.5)*z,mw=(1.5+rp)*z,cw=Math.max(1,Math.round(z));
   ctx.globalAlpha=a0*0.13*fl*rp;ctx.fillRect(0,-gw,len,gw*2);
   ctx.globalAlpha=a0*0.32*fl*(0.3+0.7*rp);ctx.fillRect(0,-mw,len,mw*2);
   ctx.globalAlpha=a0;ctx.fillRect(0,-sw,len,sw*2);
@@ -10671,10 +10790,10 @@ var WICON={
   sniper:[[-14,-1,5,4,ST_K],[-9,-2,6,4,ST_D],[-9,-2,6,1,ST_M],[-3,-1,15,1,ST_M],
           [-3,0,15,1,ST_D],[-7,-5,7,2,ST_D],[12,-2,2,4,ST_K]],
   /* a body with a glowing cell, a railed barrel with green coils, a lens */
-  laser:[[-11,-3,8,6,ST_D],[-11,-3,8,1,ST_M],[-9,3,3,3,ST_K],[-9,-1,4,2,'#ff2b5e'],
+  laser:[[-11,-3,8,6,ST_D],[-11,-3,8,1,ST_M],[-9,3,3,3,ST_K],[-9,-1,4,2,'#39ff14'],
          [-3,-2,12,4,ST_K],[-3,-2,12,1,ST_M],[-3,1,12,1,ST_D],
-         [-1,-1,1,2,'#ff2b5e'],[2,-1,1,2,'#ff2b5e'],[5,-1,1,2,'#ff2b5e'],
-         [9,-2,2,4,ST_D],[11,-1,1,2,'#ffe2ea']],
+         [-1,-1,1,2,'#39ff14'],[2,-1,1,2,'#39ff14'],[5,-1,1,2,'#39ff14'],
+         [9,-2,2,4,ST_D],[11,-1,1,2,'#eaffdf']],
   /* two of the columns either side of a small hub, on a dotted orbit */
   pillar:[[-2,-2,4,4,ST_D],[-1,-1,2,2,'#5ec8ff'],
           [5,3,1,1,'#6f8199'],[0,4,1,1,'#6f8199'],[-5,3,1,1,'#6f8199'],
@@ -10682,10 +10801,10 @@ var WICON={
           [-12,-4,4,1,'#c3cfdf'],[-12,-3,4,1,'FO'],[-12,-2,1,5,'#9fb0c6'],[-11,-2,1,5,'FY'],[-10,-2,1,5,'FO'],[-9,-2,1,5,'#3a4658'],[-12,3,4,1,'FO'],
           [8,-4,4,1,'#c3cfdf'],[8,-3,4,1,'FO'],[8,-2,1,5,'#9fb0c6'],[9,-2,1,5,'FY'],[10,-2,1,5,'FO'],[11,-2,1,5,'#3a4658'],[8,3,4,1,'FO']],
   /* a canister and the cloud coming off its nozzle */
-  gas:[[-12,-3,8,7,ST_K],[-12,-3,8,1,ST_M],[-11,-2,6,5,ST_D],[-10,-2,1,5,ST_M],[-9,0,4,1,'#8fd629'],
-       [-4,-1,2,3,ST_D],[-2,0,1,1,'#5fa820'],
-       [0,-2,4,5,'#3d7a14'],[2,-5,6,6,'#5fa820'],[6,-2,6,6,'#3d7a14'],[3,0,6,5,'#6cbf2a'],
-       [4,-4,3,2,'#b6f05a'],[8,0,2,2,'#b6f05a'],[1,-1,2,1,'#8fd629']]
+  gas:[[-12,-3,8,7,ST_K],[-12,-3,8,1,ST_M],[-11,-2,6,5,ST_D],[-10,-2,1,5,ST_M],[-9,0,4,1,'#ff2b5e'],
+       [-4,-1,2,3,ST_D],[-2,0,1,1,'#b81d45'],
+       [0,-2,4,5,'#7a1030'],[2,-5,6,6,'#b81d45'],[6,-2,6,6,'#7a1030'],[3,0,6,5,'#d8234f'],
+       [4,-4,3,2,'#ff8fad'],[8,0,2,2,'#ff8fad'],[1,-1,2,1,'#ff2b5e']]
 };
 function drawWIcon(id,cx,cy){
   var L=WICON[id],k,r;if(!L)return;
@@ -10765,10 +10884,12 @@ function wTipRows(id){
          ['CRIT CHANCE',wCrit(id)+'%',             C_CRIT],
          ['CRIT DAMAGE',wCritD(id).toFixed(2)+'X', C_CRITD]];
   if(!noPierce(id))o.push(['PIERCE',String(wPierce(id)),C_PIERCE]);
-  if(id==='laser'){o.push(['WARM-UP',LS_RAMP.toFixed(1)+'S','#ffaec2']);o.push(['BEAM',(LS_HEAT*durMul()).toFixed(1)+'S',LS_COL]);o.push(['COOLDOWN',lsCool().toFixed(2)+'S','#ff8a5a']);}
+  if(id==='laser'){o.push(['WARM-UP',LS_RAMP.toFixed(1)+'S','#b6ff9a']);o.push(['BEAM',(LS_HEAT*wDur('laser')).toFixed(1)+'S',LS_COL]);o.push(['COOLDOWN',lsCool().toFixed(2)+'S','#ff8a5a']);}
   /* the pillars' fire rate IS their count, so that row says so */
   if(id==='pillar'){o[0]=['PILLARS',String(plMax()),PL_COL];o.push(['REBUILD',PL_REBUILD.toFixed(1)+'S','#9fb4cf']);}
-  if(id==='gas'){o.push(['RELEASE',gsGap().toFixed(2)+'S',GS_COL]);o.push(['LINGERS',(GS_LIFE*durMul()).toFixed(1)+'S','#9fb4cf']);}
+  if(id==='gas'){o.push(['RELEASE',gsGap().toFixed(2)+'S',GS_COL]);o.push(['LINGERS',(GS_LIFE*wDur('gas')).toFixed(1)+'S','#9fb4cf']);}
+  if(WSIZE_ON[id])o.push(['SIZE',pctTxt(wSize(id)),C_SIZE]);
+  if(WDUR_ON[id])o.push(['DURATION',pctTxt(wDur(id)),C_DUR]);
   return o;
 }
 /* Over the MODS pane, right-aligned to the column: that is the one place
@@ -11136,7 +11257,7 @@ function drawSalvOnlyTip(u,tile){
       ls=wrapPlain(MOD_LINE[u.id]||'',w-18),
       ex=wrapPlain(u.id==='dur'
         ?'EACH PART: +'+u.vals[SALV_R]+'%. GAS CLOUDS, THE LASER BEFORE IT OVERHEATS, BLACK HOLES, SURGES, BOSS RUSH AND THE PHOENIX CORE ALL LAST LONGER. PATIENCE IS A VIRTUE ADDS 15% TOO.'
-        :'EACH PART: +'+u.vals[SALV_R]+'%, ON TOP OF THE LAST. SURGES START AT 1% A KILL, AND AFTER ONE DROPS NONE CAN FOR 30 SECONDS.',w-18),
+        :'EACH PART: +'+u.vals[SALV_R]+'%, ON TOP OF THE LAST. SURGES START AT 0.5% A KILL, AND AFTER ONE DROPS NONE CAN FOR 30 SECONDS.',w-18),
       h=7+13+ls.length*10+6+11+ex.length*10+6+10+5,
       R=unlkTipPlace(tile,w,h),y=R.y+7;
   panel(R,c,'#070910');ctx.fillStyle=c;ctx.fillRect(R.x,R.y,3,R.h);
@@ -11195,18 +11316,22 @@ function drawUnlocks(){
     /* Every gun's upgrade ladder is the same five, so it is one table under
        the guns rather than the same table five times. */
     var ly=unlkCell(Math.ceil(W_ORDER.length/2)*2-2,2,80,WCH,WCG).y+WCH+8;
+    /* Seven stats now, so the boxes are narrower and lose their plus
+       signs, and a second line says which guns take SIZE and DURATION. */
+    ly-=3;
     txt('WEAPON UPGRADES - RARE AND UP MAY CARRY TWO. NO PIERCE ON MISSILES, LASER, PILLARS OR GAS.',W/2,ly,'#55708f',true);
-    var cw5=Math.floor((W-40-4*8)/5);
-    for(i=0;i<WUP_STATS.length;i++){
-      var k5=WUP_STATS[i],x5=20+i*(cw5+8),col5=upColour(k5);
-      r={x:x5,y:ly+12,w:cw5,h:32};
+    txt('SIZE ONLY ON MISSILES, LASER, PILLARS AND GAS. DURATION ONLY ON THE LASER AND GAS.',W/2,ly+9,'#55708f',true);
+    var nw=WUP_STATS.length,gw5=6,cw5=Math.floor((W-40-(nw-1)*gw5)/nw);
+    for(i=0;i<nw;i++){
+      var k5=WUP_STATS[i],x5=20+i*(cw5+gw5),col5=upColour(k5);
+      r={x:x5,y:ly+20,w:cw5,h:29};
       panel(r,col5,'rgba(10,15,28,0.85)');
       ctx.fillStyle=col5;ctx.fillRect(r.x,r.y,3,r.h);
-      txt(WUP[k5].name,r.x+8,r.y+6,col5);
-      x=r.x+8;
+      txt(WUP[k5].name,r.x+7,r.y+5,col5);
+      x=r.x+7;
       for(k=0;k<4;k++){
-        var l5='+'+WUP[k5].vals[k]+(k===3?upUnit(k5):'');
-        txt(l5,x,r.y+19,RARITY[k].col);x+=txtW(l5)+6;
+        var l5=WUP[k5].vals[k]+(k===3?upUnit(k5):'');
+        txt(l5,x,r.y+17,RARITY[k].col);x+=txtW(l5)+5;
       }
     }
   }else{
@@ -12467,7 +12592,7 @@ function render(){
       ctx.fillStyle=pt.c;ctx.fillRect(Math.round(pt.x),Math.round(pt.y),1,1);
     }
     ctx.globalAlpha=1;
-    drawHoles();drawMissiles();drawBlasts();drawLaser();drawPillars();drawPlateRings();
+    drawHoles();drawMissiles();drawBlasts();drawSnWaves();drawLaser();drawPillars();drawPlateRings();
     drawShocks();
     drawHeals();drawDmgNums();drawSurgeTxt();
     /* not while launching: the flying ship IS the ship until it lands, and
@@ -12958,6 +13083,7 @@ window.__E={s:function(){return{state:state,PLAY:PLAY,wi:wi,level:level,secs:run
       stats:wStats('pillar'),pierce:wPierce('pillar'),tip:wTipRows('pillar').map(function(r){return r[0]+' '+r[1];})};},
   lscool:function(){return {cool:lsCool(),fire:wFire('laser')};},
   dmgSum:function(){return dmgSum;},
+  lsGhosts:function(off){if(off!==undefined)lsGhostOff=!!off;return wpn.laser.ghosts.length;},
   gas:function(){var G=wpn.gas;return {next:+G.t.toFixed(2),gap:+gsGap().toFixed(3),hits:gsHits,dealt:Math.round(gsDealt),
     clouds:G.clouds.map(function(c){return {x:Math.round(c.x-ship.x),y:Math.round(c.y-ship.y),t:+c.t.toFixed(2),r:+gsR(c).toFixed(1),a:+gsAlpha(c).toFixed(2),life:+c.life.toFixed(2),s:c.s};}),
     stats:wStats('gas'),pierce:wPierce('gas'),tip:wTipRows('gas').map(function(r){return r[0]+' '+r[1];})};},
