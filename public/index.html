@@ -1035,7 +1035,11 @@ var INS_HP=HP_GROW,      /* health: the SAME rate as waves 1-100 */
        stall the spawner. The swarm is what fills a screen. */
     INS_TOTAL_PER=1.7, INS_TOTAL_MAX=700,
     INS_SWARM=['scout','drone','mite','diver','knitter'],
-    INS_SPD=1.0018, INS_SPD_MAX=3.9,
+    /* V2.201: no ceiling here any more. This is the speed a wave WOULD carry;
+       what an alien actually travels at is held under SPD_MUL_MAX when it
+       spawns, and whatever is over turns into health. Left uncapped so the
+       health keeps coming instead of stopping where the speed used to. */
+    INS_SPD=1.0018,
     INS_AFF_EVERY=14,    /* one more affix per alien every N waves */
     INS_AFF_MAX=5,
     INS_AFF_STR=0.010,   /* affixes get this much stronger per wave */
@@ -1489,7 +1493,7 @@ function bulletDmg(){return DMG*upDmg;}
 function pct(m){return Math.round((m-1)*100);}
 
 /* ================= waves ================= */
-var VERSION='V2.194';
+var VERSION='V2.201';
 var MAXWAVE=100;
 /* Difficulty is carried by HP, speed, concurrency and spawn rate rather than
    by ever-longer waves, so a late wave is savage but still finishes. */
@@ -1595,7 +1599,7 @@ function waveDef(w){
       conc:Math.min(INS_CONC_MAX,conc100+Math.floor(ind/INS_CONC_EVERY))+(boss?2:0),
       gap:Math.max(INS_GAPMIN,gap100*Math.pow(INS_GAP,ind)),
       hp:hp100*Math.pow(INS_HP,ind),
-      spd:Math.min(INS_SPD_MAX,spd100*Math.pow(INS_SPD,ind))};
+      spd:spd100*Math.pow(INS_SPD,ind)};
   }
   return {mix:mix,boss:boss,total:total,ins:0,aff:0,affp:1,
     conc:baseConc(wave)+(boss?2:0),
@@ -1876,7 +1880,7 @@ function beep(f,dur,vol,type,slide,ch){
   if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(40,slide),a.currentTime+dur);
   g.gain.setValueAtTime(lv,a.currentTime);
   g.gain.exponentialRampToValueAtTime(0.0001,a.currentTime+dur);
-  o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+dur);
+  o.connect(g);g.connect(sbus(a));o.start();o.stop(a.currentTime+dur);
 }
 /* The card screen has no sound of its own. It had a sustained chord, which
    went the way of the arpeggio before it: the game's own music keeps playing
@@ -1894,14 +1898,145 @@ function burstNoise(dur,vol,f0,f1,q,type){
   flt.frequency.exponentialRampToValueAtTime(Math.max(60,f1),a.currentTime+dur);
   if(q)flt.Q.value=q;
   var g=a.createGain();g.gain.value=vol*vmul();
-  src.connect(flt);flt.connect(g);g.connect(a.destination);src.start();
+  src.connect(flt);flt.connect(g);g.connect(sbus(a));src.start();
 }
 function noise(dur,vol){
   if(vol*vmul()<=0.0002)return;var a=ac();if(!a)return;
   var n=Math.floor(a.sampleRate*dur),buf=a.createBuffer(1,n,a.sampleRate),d=buf.getChannelData(0);
   for(var i=0;i<n;i++)d[i]=(Math.random()*2-1)*(1-i/n);
   var s=a.createBufferSource(),g=a.createGain();
-  s.buffer=buf;g.gain.value=vol*vmul();s.connect(g);g.connect(a.destination);s.start();
+  s.buffer=buf;g.gain.value=vol*vmul();s.connect(g);g.connect(sbus(a));s.start();
+}
+/* ---- V2.198: one bus for every sound, and three building blocks ----
+   Every sound now goes through a single bus with a compressor at the end,
+   so ten aliens bursting in the same instant swell instead of clipping.
+   stone, snoise and sgurgle all take a start time in seconds from now, so
+   the parts of a sound are placed on the audio clock - exact, and able to
+   be rendered offline for checking - rather than by setTimeout. */
+var SBUS=null,NBUF=null;
+function sbus(a){
+  if(!SBUS||SBUS.c!==a){
+    var g=a.createGain(),k=a.createDynamicsCompressor();
+    k.threshold.value=-14;k.knee.value=8;k.ratio.value=5;k.attack.value=0.002;k.release.value=0.16;
+    g.connect(k);k.connect(a.destination);SBUS={c:a,i:g};
+  }
+  return SBUS.i;
+}
+function nbuf(a){
+  if(!NBUF||NBUF.c!==a){
+    var n=a.sampleRate*2,b=a.createBuffer(1,n,a.sampleRate),d=b.getChannelData(0);
+    for(var i=0;i<n;i++)d[i]=Math.random()*2-1;
+    NBUF={c:a,b:b};
+  }
+  return NBUF.b;
+}
+/* a tone, f0 sliding to f1 across dur */
+function stone(t0,f0,f1,dur,vol,type,att,ch){
+  if(tutQuiet)return;
+  var lv=vol*vmul()*(ch===undefined?1:ch);if(!(lv>0.0002))return;
+  var a=ac();if(!a)return;
+  var T=a.currentTime+t0,o=a.createOscillator(),g=a.createGain();
+  att=att||0.002;
+  o.type=type||'sine';o.frequency.setValueAtTime(f0,T);
+  if(f1&&f1!==f0)o.frequency.exponentialRampToValueAtTime(Math.max(20,f1),T+dur);
+  g.gain.setValueAtTime(0.0001,T);g.gain.linearRampToValueAtTime(lv,T+att);
+  g.gain.exponentialRampToValueAtTime(0.0001,T+Math.max(dur,att+0.005));
+  o.connect(g);g.connect(sbus(a));o.start(T);o.stop(T+dur+0.03);
+}
+/* noise through a filter that sweeps f0 to f1 across dur */
+function snoise(t0,dur,vol,ft,f0,f1,q,att,ch){
+  if(tutQuiet)return;
+  var lv=vol*vmul()*(ch===undefined?1:ch);if(!(lv>0.0002))return;
+  var a=ac();if(!a)return;
+  var T=a.currentTime+t0,s=a.createBufferSource(),f=a.createBiquadFilter(),g=a.createGain();
+  att=att||0.001;
+  s.buffer=nbuf(a);
+  f.type=ft||'lowpass';f.frequency.setValueAtTime(f0,T);
+  if(f1&&f1!==f0)f.frequency.exponentialRampToValueAtTime(Math.max(30,f1),T+dur);
+  if(q)f.Q.value=q;
+  g.gain.setValueAtTime(0.0001,T);g.gain.linearRampToValueAtTime(lv,T+att);
+  g.gain.exponentialRampToValueAtTime(0.0001,T+Math.max(dur,att+0.005));
+  s.connect(f);f.connect(g);g.connect(sbus(a));
+  s.start(T,Math.random()*1.5);s.stop(T+dur+0.03);
+}
+/* a low tone whose loudness throbs at rate - the gurgle of something
+   swelling, or settling */
+function sgurgle(t0,f0,f1,dur,vol,rate,ch){
+  if(tutQuiet)return;
+  var lv=vol*vmul()*(ch===undefined?1:ch);if(!(lv>0.0002))return;
+  var a=ac();if(!a)return;
+  var T=a.currentTime+t0,o=a.createOscillator(),l=a.createOscillator(),
+      g=a.createGain(),d=a.createGain(),f=a.createBiquadFilter();
+  o.type='sawtooth';o.frequency.setValueAtTime(f0,T);o.frequency.exponentialRampToValueAtTime(Math.max(20,f1),T+dur);
+  f.type='lowpass';f.frequency.value=340;f.Q.value=3;
+  l.type='sine';l.frequency.value=rate;
+  g.gain.setValueAtTime(0.0001,T);g.gain.linearRampToValueAtTime(lv*0.5,T+Math.min(0.02,dur/3));
+  g.gain.exponentialRampToValueAtTime(0.0001,T+dur);
+  d.gain.setValueAtTime(0.0001,T);d.gain.linearRampToValueAtTime(lv*0.5,T+Math.min(0.02,dur/3));
+  d.gain.exponentialRampToValueAtTime(0.0001,T+dur);
+  l.connect(d);d.connect(g.gain);
+  o.connect(f);f.connect(g);g.connect(sbus(a));
+  o.start(T);l.start(T);o.stop(T+dur+0.03);l.stop(T+dur+0.03);
+}
+/* ---- an alien bursting from the inside ----
+   k: 0 a scout, about 0.45 a drone, 1 a brute, 1.6 a boss. A breath of
+   swelling gurgle, then the burst - a deep thump with a crack on its
+   front, a body of noise whose filter falls from bright to dull, a wet
+   mid-range slap - then the bits of it landing, a scatter of short wet
+   splats, and a low wobble as it settles. Bigger aliens are deeper,
+   longer and wetter. Held to a handful in any eighth of a second so a
+   black hole emptying a crowd swells rather than turning to mush. */
+var goreLog=[];
+function gore(k){
+  var a=ac();if(!a||tutQuiet)return;
+  var now=a.currentTime,i,m,v,p,kk=Math.min(k,1);
+  for(i=goreLog.length-1;i>=0;i--)if(now-goreLog[i]>0.12)goreLog.splice(i,1);
+  if(goreLog.length>=(k>=1?6:4))return;
+  goreLog.push(now);
+  v=0.55+0.45*kk;                                  /* scouts die all the time: keep them lighter */
+  p=0.018+0.02*kk;
+  sgurgle(0,95-25*kk,150-30*kk,p+0.035,0.16*v,40-12*kk);
+  stone(p,175-65*Math.min(k,1.4),36,0.20+0.24*k,(0.34+0.12*Math.min(k,1.5))*v,'sine',0.003);
+  snoise(p,0.012,0.20*v,'highpass',2600,2600,0,0.0005);
+  snoise(p,0.26+0.36*k,(0.30+0.06*k)*v,'lowpass',2400-700*kk,100,2.2,0.003);
+  snoise(p,0.14+0.10*k,0.17*v,'bandpass',950,380,1.4,0.002);
+  m=3+Math.round(4*Math.min(k,1.5));
+  for(i=0;i<m;i++)snoise(p+0.04+Math.random()*(0.16+0.2*k),0.02+Math.random()*0.035,
+                         0.09*v*(1-i/(m+1)),'bandpass',900+Math.random()*2400,500,2.5,0.001);
+  sgurgle(p+0.05,64-14*kk,42,0.22+0.32*k,(0.10+0.05*k)*v,16+6*k);
+}
+/* ---- the laser's hum: a held, slightly beating buzz whose filter opens as
+   the beam warms up. Kept alive while the beam is on and faded the moment
+   it is not - or the moment the game is not being played. ---- */
+var lsHum=null;
+function lsHumOn(ramp){
+  var a=ac();if(!a||tutQuiet)return;
+  var lv=0.010*shotVol();             /* it is held: quiet, under everything */
+  if(!(lv>0.0002)){lsHumOff();return;}
+  if(!lsHum||lsHum.c!==a){
+    lsHumOff();
+    var o1=a.createOscillator(),o2=a.createOscillator(),o3=a.createOscillator(),
+        f=a.createBiquadFilter(),g=a.createGain(),T=a.currentTime;
+    o1.type='sawtooth';o1.frequency.value=110;o2.type='sawtooth';o2.frequency.value=110*1.012;
+    o3.type='sine';o3.frequency.value=220;
+    f.type='lowpass';f.Q.value=4;f.frequency.value=500;
+    g.gain.setValueAtTime(0.0001,T);g.gain.linearRampToValueAtTime(lv,T+0.05);
+    o1.connect(f);o2.connect(f);o3.connect(f);f.connect(g);g.connect(sbus(a));
+    o1.start(T);o2.start(T);o3.start(T);
+    lsHum={c:a,o:[o1,o2,o3],f:f,g:g,lv:lv};
+  }
+  var t=a.currentTime;
+  lsHum.f.frequency.setTargetAtTime(500+2600*ramp,t,0.05);
+  lsHum.o[0].frequency.setTargetAtTime(110+30*ramp,t,0.08);
+  lsHum.o[1].frequency.setTargetAtTime((110+30*ramp)*1.012,t,0.08);
+  if(Math.abs(lsHum.lv-lv)>0.0005){lsHum.g.gain.setTargetAtTime(lv,t,0.05);lsHum.lv=lv;}
+}
+function lsHumOff(){
+  if(!lsHum)return;
+  var H0=lsHum;lsHum=null;
+  try{var t=H0.c.currentTime;H0.g.gain.cancelScheduledValues(t);H0.g.gain.setValueAtTime(Math.max(0.0001,H0.g.gain.value),t);
+    H0.g.gain.exponentialRampToValueAtTime(0.0001,t+0.07);
+    H0.o.forEach(function(o){o.stop(t+0.09);});}catch(e){}
 }
 /* Past about thirty shots a second the individual cracks stop resolving and
    smear into a buzz - the envelopes overlap faster than they decay. So the
@@ -1911,33 +2046,101 @@ function noise(dur,vol){
    of exactly 30 also clips a gun firing AT 30 a second. A hair above lets
    thirty through cleanly and still holds the ceiling at thirty. */
 var SHOT_SND_MAX=32, shotSndT=-1;
+var sgPumpT=-9,snBoltT=-9,boomT=-9,plSndT=-9,plBuildT=-9;
 var LVL_SND_GAP=0.45, lvlSndT=-1;   /* stacked levels must not pile fanfares */
 var sfx={
+  /* the machine gun: a tight tak - a click of noise, a short low knock
+     under it and a tick of metal on top */
   shoot:function(){
     if(gameT-shotSndT<1/SHOT_SND_MAX)return;
-    shotSndT=gameT;
-    beep(900,0.035,0.022,'square',620,onShot?sndShot:0);
+    shotSndT=gameT;var c=onShot?sndShot:0;
+    snoise(0,0.022,0.12,'bandpass',2600,1700,1.2,0.0005,c);
+    stone(0,260,105,0.045,0.09,'triangle',0.001,c);
+    stone(0,1500,900,0.012,0.025,'square',0.0005,c);
   },
   hit:function(){beep(440,0.04,0.045,'square',320);},
   /* the new guns, on the bullets channel like the machine gun */
   /* the shotgun's own - it was named blast, which the rock explosion below
      already was, and the later key won: the shotgun played a rock going off */
+  /* the shotgun: a crack, a chest-deep thump and a blast of noise closing
+     down, then - if it has had time to - the pump racking, chk-chk */
   sgun:function(){var c=onShot?sndShot:0;
-    burstNoise(0.10,0.07*c,2400,300,0,'lowpass');beep(130,0.07,0.04,'square',60,c);},
-  release:function(){beep(320,0.05,0.025,'triangle',180,onShot?sndShot:0);},
-  ignite:function(){burstNoise(0.18,0.035*(onShot?sndShot:0),900,3000,0,'bandpass');},
-  boom:function(){burstNoise(0.30,0.10,1500,90,0,'lowpass');beep(110,0.22,0.05,'sawtooth',45);},
-  /* the laser coming on - a rising buzz - and overheating - a hiss and a fall */
-  laser:function(){var c=onShot?sndShot:0;beep(420,0.14,0.03,'sawtooth',1500,c);},
+    snoise(0,0.018,0.21,'highpass',4500,4500,0,0.0005,c);
+    stone(0,120,42,0.17,0.31,'sine',0.002,c);
+    snoise(0,0.22,0.26,'lowpass',4000,240,1.0,0.002,c);
+    if(gameT-sgPumpT>0.5){sgPumpT=gameT;
+      snoise(0.20,0.018,0.07,'bandpass',2300,2300,3,0.0005,c);stone(0.20,720,500,0.02,0.022,'square',0.0005,c);
+      snoise(0.29,0.022,0.08,'bandpass',1600,1600,3,0.0005,c);stone(0.29,520,380,0.025,0.024,'square',0.0005,c);}},
+  /* a missile let go: a heavy latch clunk */
+  release:function(){var c=onShot?sndShot:0;
+    stone(0,210,90,0.06,0.06,'triangle',0.001,c);snoise(0,0.04,0.06,'bandpass',1400,900,2,0.0005,c);},
+  /* its motor lighting: a whoosh that climbs, over a low roar */
+  ignite:function(){var c=onShot?sndShot:0;
+    snoise(0,0.5,0.13,'bandpass',450,2800,0.9,0.06,c);
+    snoise(0,0.45,0.075,'lowpass',200,900,0.7,0.04,c);
+    stone(0,60,92,0.4,0.024,'sawtooth',0.05,c);},
+  /* an explosion - missiles and EXPLOSIVE ROUNDS: a crack, a deep boom, a
+     roar falling away and a crackle of burning bits. Fiery and dry, where
+     an alien bursting is wet. */
+  boom:function(){
+    if(gameT-boomT<0.045)return;boomT=gameT;
+    snoise(0,0.02,0.22,'highpass',3000,3000,0,0.0005);
+    stone(0,110,34,0.38,0.30,'sine',0.002);
+    snoise(0,0.55,0.28,'lowpass',3200,80,1.2,0.003);
+    for(var i=0;i<6;i++)snoise(0.08+Math.random()*0.42,0.008+Math.random()*0.012,0.05,'highpass',2000+Math.random()*3000,2000,0,0.0005);},
+  /* the laser: a rising zip as it lands; the hum carries it after that */
+  laser:function(){var c=onShot?sndShot:0;
+    stone(0,180,880,0.12,0.06,'sawtooth',0.004,c);snoise(0,0.08,0.06,'bandpass',3200,5200,2,0.002,c);},
+  /* overheating: a long vent of steam and a falling whine */
   overheat:function(){var c=onShot?sndShot:0;
-    burstNoise(0.32,0.05*c,5000,700,0,'highpass');beep(900,0.28,0.025,'triangle',160,c);},
+    snoise(0,0.7,0.07,'highpass',5000,1800,0.7,0.02,c);
+    stone(0,820,130,0.42,0.035,'triangle',0.003,c);stone(0,2600,2600,0.03,0.015,'square',0.0005,c);},
+  /* cooled and ready: a small two-note ping */
+  lsReady:function(){var c=onShot?sndShot:0;
+    stone(0,1760,1760,0.10,0.020,'sine',0.002,c);stone(0.07,2637,2637,0.14,0.018,'sine',0.002,c);},
+  /* the sniper: the supersonic crack first, a deep report under it, the
+     report coming back off something far away, and - when it has time - the
+     bolt working, ch-chk */
   snipe:function(){var c=onShot?sndShot:0;
-    burstNoise(0.06,0.06*c,6000,1200,0,'highpass');beep(1400,0.09,0.035,'square',300,c);},
+    snoise(0,0.008,0.30,'highpass',5000,5000,0,0.0003,c);
+    stone(0,105,38,0.30,0.26,'sine',0.002,c);
+    snoise(0,0.30,0.16,'lowpass',2200,180,1.2,0.002,c);
+    snoise(0.10,0.22,0.06,'lowpass',1400,200,0.8,0.01,c);
+    snoise(0.23,0.25,0.03,'lowpass',900,150,0.7,0.02,c);
+    if(gameT-snBoltT>0.9){snBoltT=gameT;
+      snoise(0.55,0.02,0.06,'bandpass',2000,2000,3,0.0005,c);stone(0.55,600,420,0.03,0.02,'square',0.0005,c);
+      snoise(0.66,0.025,0.07,'bandpass',1400,1400,3,0.0005,c);stone(0.66,420,300,0.035,0.022,'square',0.0005,c);}},
   pop:function(){noise(0.16,0.10);beep(260,0.14,0.05,'triangle',90);},
+  /* salvaging: a ratchet and a servo, climbing as the work gets done */
+  salvTick:function(f){
+    snoise(0,0.014,0.10,'bandpass',1800+900*f,1800+900*f,3,0.0005);
+    snoise(0.06,0.014,0.08,'bandpass',1500+900*f,1500+900*f,3,0.0005);
+    stone(0,220+260*f,250+280*f,0.09,0.026,'sawtooth',0.005);},
+  /* salvaged: a heavy clunk with metal ringing, a hydraulic hiss, then a
+     bright two-note all-clear */
+  salvage:function(){
+    stone(0,95,42,0.32,0.26,'sine',0.002);snoise(0,0.28,0.18,'lowpass',1600,90,1.4,0.002);
+    stone(0,410,400,0.40,0.03,'triangle',0.001);stone(0,1030,1020,0.30,0.02,'sine',0.001);
+    snoise(0.10,0.40,0.05,'highpass',3500,2000,0.7,0.03);
+    stone(0.20,784,784,0.20,0.05,'triangle',0.003);
+    stone(0.32,1175,1175,0.35,0.05,'triangle',0.003);stone(0.32,2350,2350,0.30,0.015,'sine',0.003);},
   big:function(){noise(0.34,0.17);beep(150,0.3,0.07,'sawtooth',50);},
   clang:function(){noise(0.05,0.05);beep(190,0.05,0.035,'square',120);},
-  pillar:function(){noise(0.035,0.035);beep(720,0.05,0.025,'triangle',340);},
-  gas:function(){noise(0.32,0.022);},
+  /* a pillar breaking on an alien: struck metal - three partials that do
+     not line up, so it rings like a bar and not a note - and a thud */
+  pillar:function(){if(gameT-plSndT<0.035)return;plSndT=gameT;var c=onShot?sndShot:0;
+    stone(0,620,600,0.26,0.07,'sine',0.001,c);stone(0,1557,1530,0.16,0.042,'sine',0.001,c);
+    stone(0,2420,2400,0.10,0.028,'sine',0.001,c);snoise(0,0.02,0.10,'bandpass',3400,3400,2,0.0005,c);
+    stone(0,150,70,0.07,0.085,'sine',0.002,c);},
+  /* one coming back: a soft rising zip */
+  plBuild:function(){if(gameT-plBuildT<0.09)return;plBuildT=gameT;var c=onShot?sndShot:0;
+    stone(0,380,1150,0.10,0.014,'sine',0.01,c);stone(0.02,760,2300,0.08,0.006,'triangle',0.01,c);},
+  /* the gas going out: a valve's hiss, a soft fwump and a few bubbles */
+  gas:function(){var c=onShot?sndShot:0;
+    snoise(0,0.6,0.08,'bandpass',2800,2200,0.6,0.03,c);
+    snoise(0,0.35,0.09,'lowpass',500,140,0.7,0.01,c);
+    stone(0,85,55,0.22,0.08,'sine',0.004,c);
+    for(var i=0;i<3;i++)stone(0.05+Math.random()*0.25,300+Math.random()*300,500+Math.random()*400,0.04,0.012,'sine',0.003,c);},
   /* the debris going off - a dry concussive thump under the rock's own crunch,
      bigger rock, deeper and longer */
   blast:function(r){var k=Math.min(1,(r||4)/13);
@@ -1947,17 +2150,13 @@ var sfx={
      the boss gets a falling four-note sting. pop/big stay with the rocks. */
   /* four explosions that differ in LENGTH and WEIGHT, not just pitch -
      short bright crack, mid crunch, deep boom, long multi-stage collapse */
-  killScout:function(){burstNoise(0.11,0.17,2800,600,0,'lowpass');
-    beep(1500,0.06,0.035,'square',380);},
-  killDrone:function(){burstNoise(0.22,0.20,1500,240,0,'lowpass');
-    beep(700,0.11,0.050,'square',150);
-    setTimeout(function(){beep(1046,0.09,0.030,'square',700);},75);},
-  killBrute:function(){burstNoise(0.46,0.28,900,70,0,'lowpass');
-    beep(260,0.26,0.075,'sawtooth',45);
-    setTimeout(function(){beep(130,0.34,0.060,'triangle',40);},60);},
+  /* V2.198: every alien bursts from the inside now - see gore() */
+  killScout:function(){gore(0);},
+  killDrone:function(){gore(0.45);},
+  killBrute:function(){gore(1);},
   /* The old sting fell 330-262-196-131, and a descending line reads as a
      defeat however big the explosion in front of it is. It climbs now. */
-  killBoss:function(){burstNoise(0.95,0.32,1600,60,0,'lowpass');
+  killBoss:function(){gore(1.6);
     beep(392,0.28,0.070,'sawtooth',300);
     [523,659,784,1046,1318].forEach(function(f,i){
       setTimeout(function(){beep(f,0.24,0.070,'square');},140+i*115);});
@@ -2018,66 +2217,160 @@ var sfx={
   win:function(){[523,659,784,1046].forEach(function(f,i){setTimeout(function(){beep(f,0.18,0.06,'square');},i*130);});}
 };
 
-/* ================= music: 4-bar chiptune loop, square lead + bass + noise kit
-   scheduled ahead of the audio clock so it stays in time regardless of fps ==== */
-var A2=110,F2=87.31,G2=98,E2=82.41;
-var LEAD=[
- 220,261.63,329.63,440,   329.63,261.63,220,164.81,
- 220,261.63,329.63,440,   493.88,440,329.63,261.63,
- 174.61,220,261.63,349.23,261.63,220,174.61,130.81,
- 196,246.94,293.66,392,   293.66,246.94,196,146.83];
-var BASS=[
- A2,0,A2,0,A2,0,A2,A2, A2,0,A2,0,A2,A2,A2,0,
- F2,0,F2,0,F2,0,F2,F2, G2,0,G2,0,G2,G2,E2,0];
-var MUS={playing:false,step:0,nextT:0,timer:null,bpm:104,stage:0},musicGain=null;
-function mgain(){
+/* ================= music: an 80s synth track =================
+   V2.198 - the chip loop (square lead, square bass, noise kit) became a
+   retro synth track: warm detuned-saw pads, a driving octave bass, a
+   plucked arpeggio through an echo, a gated-reverb snare, a punchy kick and
+   later a singing lead. Eight bars in A minor - Am F C G | Am F Dm E - on a
+   sixteenth-note grid, scheduled ahead on the audio clock so it holds time
+   whatever the frame rate. It is built in layers that switch on as the
+   waves climb, the same as before:
+     0  pads, a half-time bass, a kick on the one
+     1  the bass starts driving in octaves, hats, kick on one and three
+     2  the arpeggio
+     3  backbeat snare, four-on-the-floor, a cymbal every eight bars
+     4  the lead
+     5  sixteenth hats, the arpeggio doubled an octave up, tom fills
+   Everything goes through its own bus: a reverb and an echo it can send
+   to, a gentle compressor, and the music volume. */
+var MUS={playing:false,step:0,nextT:0,timer:null,bpm:108,stage:0},musicGain=null,MBUS=null;
+/* the bus level: measured offline, 0.5 put the track about 10dB louder than
+   the chip loop it replaced and over the top of the sound effects; 0.16 puts
+   it back where the old one sat */
+var MUS_LV=0.16;
+function mtof(m){return 440*Math.pow(2,(m-69)/12);}
+var SW_CH=[{b:45,p:[57,60,64]},{b:41,p:[57,60,65]},{b:36,p:[55,60,64]},{b:43,p:[55,59,62]},
+           {b:45,p:[57,60,64]},{b:41,p:[57,60,65]},{b:38,p:[57,62,65]},{b:40,p:[56,59,64]}];
+var SW_LEAD=[[[0,76,8],[8,74,4],[12,72,4]],[[0,72,12],[12,69,4]],[[0,67,8],[8,72,8]],[[0,74,8],[8,71,8]],
+             [[0,76,4],[4,81,4],[8,79,4],[12,76,4]],[[0,77,8],[8,76,4],[12,72,4]],
+             [[0,74,8],[8,77,4],[12,81,4]],[[0,80,12],[12,76,4]]];
+var SW_ARP=[0,1,2,3,2,1,2,3,0,1,2,3,2,3,1,2];
+function mbusBuild(a){
+  var B={c:a},n,i,ch,d,k;
+  B.out=a.createGain();B.out.gain.value=MUS_LV*musVol();
+  k=a.createDynamicsCompressor();k.threshold.value=-12;k.knee.value=10;k.ratio.value=3;k.attack.value=0.004;k.release.value=0.25;
+  B.out.connect(k);k.connect(a.destination);
+  B.in=a.createGain();B.in.gain.value=1;B.in.connect(B.out);
+  /* the reverb: a stereo tail of noise dying away over two seconds */
+  n=Math.floor(a.sampleRate*2.2);var ir=a.createBuffer(2,n,a.sampleRate);
+  for(ch=0;ch<2;ch++){d=ir.getChannelData(ch);for(i=0;i<n;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/n,3.2);}
+  B.cv=a.createConvolver();B.cv.buffer=ir;
+  B.rev=a.createGain();B.rev.gain.value=1;var rr=a.createGain();rr.gain.value=0.30;
+  B.rev.connect(B.cv);B.cv.connect(rr);rr.connect(B.out);
+  /* the snare's own: the same tail cut off short - the 80s gated snare */
+  n=Math.floor(a.sampleRate*0.32);var gr=a.createBuffer(2,n,a.sampleRate);
+  for(ch=0;ch<2;ch++){d=gr.getChannelData(ch);for(i=0;i<n;i++)d[i]=(Math.random()*2-1)*(i<n*0.8?1:(1-(i-n*0.8)/(n*0.2)))*0.55;}
+  B.gv=a.createConvolver();B.gv.buffer=gr;B.gate=a.createGain();B.gate.gain.value=1;
+  var gg=a.createGain();gg.gain.value=0.42;B.gate.connect(B.gv);B.gv.connect(gg);gg.connect(B.out);
+  /* the echo: a dotted-eighth repeat, darkened a little each time round */
+  B.dly=a.createGain();B.dly.gain.value=1;
+  B.dl=a.createDelay(2);B.dl.delayTime.value=0.42;
+  var lp=a.createBiquadFilter();lp.type='lowpass';lp.frequency.value=2600;
+  var fb=a.createGain();fb.gain.value=0.38;var wet=a.createGain();wet.gain.value=0.32;
+  B.dly.connect(B.dl);B.dl.connect(lp);lp.connect(fb);fb.connect(B.dl);lp.connect(wet);wet.connect(B.out);
+  return B;
+}
+function mbus(){
   var a=ac();if(!a)return null;
-  if(!musicGain){musicGain=a.createGain();musicGain.gain.value=0.5*musVol();musicGain.connect(a.destination);}
-  return musicGain;
+  if(!MBUS||MBUS.c!==a){MBUS=mbusBuild(a);musicGain=MBUS.out;}
+  return MBUS;
 }
-function mtone(f,at,dur,vol,type,dest){
-  if(!f)return;var a=ac();if(!a)return;
+function mgain(){var B=mbus();return B?B.in:null;}
+function syncVol(){if(MBUS)MBUS.out.gain.value=MUS_LV*musVol();}
+/* ---- the instruments: each takes the audio context, the bus and a time ---- */
+function swEnv(g,at,att,peak,sus,end,rel){
+  g.gain.setValueAtTime(0.0001,at);g.gain.linearRampToValueAtTime(peak,at+att);
+  if(sus!==null)g.gain.exponentialRampToValueAtTime(Math.max(0.0001,sus),Math.max(at+att+0.01,end));
+  g.gain.exponentialRampToValueAtTime(0.0001,end+rel);
+}
+function swKick(a,B,at,v){
   var o=a.createOscillator(),g=a.createGain();
-  o.type=type;o.frequency.setValueAtTime(f,at);
-  g.gain.setValueAtTime(0.0001,at);
-  g.gain.linearRampToValueAtTime(vol,at+0.008);
-  g.gain.exponentialRampToValueAtTime(0.0001,at+dur);
-  o.connect(g);g.connect(dest);o.start(at);o.stop(at+dur+0.02);
+  o.type='sine';o.frequency.setValueAtTime(155,at);o.frequency.exponentialRampToValueAtTime(42,at+0.13);
+  g.gain.setValueAtTime(0.0001,at);g.gain.linearRampToValueAtTime(0.85*v,at+0.003);
+  g.gain.exponentialRampToValueAtTime(0.0001,at+0.34);
+  o.connect(g);g.connect(B.in);o.start(at);o.stop(at+0.36);
+  var s=a.createBufferSource(),f=a.createBiquadFilter(),h=a.createGain();
+  s.buffer=nbuf(a);f.type='highpass';f.frequency.value=2500;
+  h.gain.setValueAtTime(0.18*v,at);h.gain.exponentialRampToValueAtTime(0.0001,at+0.012);
+  s.connect(f);f.connect(h);h.connect(B.in);s.start(at,Math.random());s.stop(at+0.02);
 }
-function mkick(at,dest){
-  var a=ac();if(!a)return;
+function swSnare(a,B,at,v){
+  var s=a.createBufferSource(),f=a.createBiquadFilter(),g=a.createGain();
+  s.buffer=nbuf(a);f.type='bandpass';f.frequency.value=1700;f.Q.value=0.7;
+  g.gain.setValueAtTime(0.0001,at);g.gain.linearRampToValueAtTime(0.36*v,at+0.002);
+  g.gain.exponentialRampToValueAtTime(0.0001,at+0.2);
+  s.connect(f);f.connect(g);g.connect(B.in);g.connect(B.gate);s.start(at,Math.random());s.stop(at+0.22);
+  var o=a.createOscillator(),q=a.createGain();
+  o.type='triangle';o.frequency.setValueAtTime(205,at);o.frequency.exponentialRampToValueAtTime(155,at+0.1);
+  q.gain.setValueAtTime(0.0001,at);q.gain.linearRampToValueAtTime(0.2*v,at+0.002);
+  q.gain.exponentialRampToValueAtTime(0.0001,at+0.12);
+  o.connect(q);q.connect(B.in);q.connect(B.gate);o.start(at);o.stop(at+0.14);
+}
+function swHat(a,B,at,v,open){
+  var s=a.createBufferSource(),f=a.createBiquadFilter(),g=a.createGain(),L=open?0.24:0.035;
+  s.buffer=nbuf(a);f.type='highpass';f.frequency.value=8000;
+  g.gain.setValueAtTime(0.0001,at);g.gain.linearRampToValueAtTime(0.09*v,at+0.001);
+  g.gain.exponentialRampToValueAtTime(0.0001,at+L);
+  s.connect(f);f.connect(g);g.connect(B.in);s.start(at,Math.random());s.stop(at+L+0.02);
+}
+function swCrash(a,B,at,v){
+  var s=a.createBufferSource(),f=a.createBiquadFilter(),g=a.createGain();
+  s.buffer=nbuf(a);f.type='highpass';f.frequency.value=5200;
+  g.gain.setValueAtTime(0.0001,at);g.gain.linearRampToValueAtTime(0.09*v,at+0.002);
+  g.gain.exponentialRampToValueAtTime(0.0001,at+1.5);
+  s.connect(f);f.connect(g);g.connect(B.in);g.connect(B.rev);s.start(at,Math.random()*0.4);s.stop(at+1.55);
+}
+function swTom(a,B,at,f0,v){
   var o=a.createOscillator(),g=a.createGain();
-  o.type='triangle';o.frequency.setValueAtTime(140,at);
-  o.frequency.exponentialRampToValueAtTime(45,at+0.11);
-  g.gain.setValueAtTime(0.16,at);g.gain.exponentialRampToValueAtTime(0.0001,at+0.13);
-  o.connect(g);g.connect(dest);o.start(at);o.stop(at+0.15);
+  o.type='sine';o.frequency.setValueAtTime(f0,at);o.frequency.exponentialRampToValueAtTime(f0*0.55,at+0.24);
+  g.gain.setValueAtTime(0.0001,at);g.gain.linearRampToValueAtTime(0.45*v,at+0.003);
+  g.gain.exponentialRampToValueAtTime(0.0001,at+0.3);
+  o.connect(g);g.connect(B.in);g.connect(B.gate);o.start(at);o.stop(at+0.32);
 }
-function mhat(at,dest,loud){
-  var a=ac();if(!a)return;
-  var n=Math.floor(a.sampleRate*0.03),b=a.createBuffer(1,n,a.sampleRate),d=b.getChannelData(0);
-  for(var i=0;i<n;i++)d[i]=(Math.random()*2-1)*(1-i/n);
-  var src=a.createBufferSource(),g=a.createGain();
-  src.buffer=b;g.gain.value=(loud?0.05:0.022)*musVol()*2;
-  src.connect(g);g.connect(dest);src.start(at);
+/* the bass: a saw and a sine an octave down through a plucked filter */
+function swBass(a,B,at,m,len,v){
+  var o=a.createOscillator(),u=a.createOscillator(),f=a.createBiquadFilter(),g=a.createGain();
+  o.type='sawtooth';o.frequency.value=mtof(m);u.type='sine';u.frequency.value=mtof(m-12);
+  f.type='lowpass';f.Q.value=5;f.frequency.setValueAtTime(1300,at);f.frequency.exponentialRampToValueAtTime(260,at+Math.min(0.22,len));
+  swEnv(g,at,0.004,0.2*v,0.13*v,at+len,0.05);
+  o.connect(f);u.connect(f);f.connect(g);g.connect(B.in);
+  o.start(at);u.start(at);o.stop(at+len+0.08);u.stop(at+len+0.08);
 }
-function syncVol(){if(musicGain)musicGain.gain.value=0.5*musVol();}
-function msnare(at,dest){
-  var a=ac();if(!a)return;
-  var n=Math.floor(a.sampleRate*0.13),b=a.createBuffer(1,n,a.sampleRate),d=b.getChannelData(0);
-  for(var i=0;i<n;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/n,2.2);
-  var src=a.createBufferSource();src.buffer=b;
-  var f=a.createBiquadFilter();f.type='bandpass';f.frequency.value=1900;f.Q.value=0.8;
-  var g=a.createGain();g.gain.value=0.085;
-  src.connect(f);f.connect(g);g.connect(dest);src.start(at);
+/* the pads: two saws a little apart on every note of the chord, soft in
+   and soft out, warm and wide */
+function swPad(a,B,at,ms,dur,v){
+  var f=a.createBiquadFilter(),g=a.createGain(),i,o,d;
+  f.type='lowpass';f.frequency.value=1500;f.Q.value=0.6;
+  swEnv(g,at,0.45,0.05*v,0.04*v,at+dur,0.55);
+  f.connect(g);g.connect(B.in);g.connect(B.rev);
+  for(i=0;i<ms.length;i++)for(d=-1;d<=1;d+=2){
+    o=a.createOscillator();o.type='sawtooth';o.frequency.value=mtof(ms[i]);o.detune.value=d*8;
+    o.connect(f);o.start(at);o.stop(at+dur+0.6);
+  }
 }
-function mstab(at,dest,root,beat){
-  if(!root)return;
-  mtone(root*2,at,beat*1.6,0.022,'square',dest);
-  mtone(root*3,at,beat*1.6,0.015,'square',dest);
+/* the arpeggio: a bright plucked saw, into the echo */
+function swArp(a,B,at,m,len,v){
+  var o=a.createOscillator(),f=a.createBiquadFilter(),g=a.createGain();
+  o.type='sawtooth';o.frequency.value=mtof(m);
+  f.type='lowpass';f.Q.value=6;f.frequency.setValueAtTime(3400,at);f.frequency.exponentialRampToValueAtTime(700,at+0.11);
+  g.gain.setValueAtTime(0.0001,at);g.gain.linearRampToValueAtTime(0.06*v,at+0.003);
+  g.gain.exponentialRampToValueAtTime(0.0001,at+len*1.4);
+  o.connect(f);f.connect(g);g.connect(B.in);g.connect(B.dly);o.start(at);o.stop(at+len*1.4+0.03);
 }
-/* The track is built in layers that switch on as the waves climb: it opens
-   with a half-time bass and a sparse kick, then gains hats, the lead line,
-   an octave double, a backbeat and finally chord stabs. */
+/* the lead: two saws with a slow vibrato that comes in late, into the
+   echo and the reverb */
+function swLead(a,B,at,m,dur,v){
+  var f=a.createBiquadFilter(),g=a.createGain(),l=a.createOscillator(),lg=a.createGain(),i,o;
+  f.type='lowpass';f.frequency.value=2600;f.Q.value=1;
+  swEnv(g,at,0.04,0.055*v,0.045*v,at+dur*0.92,0.22);
+  l.type='sine';l.frequency.value=5.5;lg.gain.setValueAtTime(0,at);lg.gain.linearRampToValueAtTime(7,at+Math.min(0.5,dur));
+  l.connect(lg);
+  f.connect(g);g.connect(B.in);g.connect(B.dly);g.connect(B.rev);
+  for(i=-1;i<=1;i+=2){o=a.createOscillator();o.type='sawtooth';o.frequency.value=mtof(m);o.detune.value=i*6;
+    lg.connect(o.detune);o.connect(f);o.start(at);o.stop(at+dur+0.3);}
+  l.start(at);l.stop(at+dur+0.3);
+}
+/* which layers are playing at a wave */
 function musStage(w){
   if(w<2)return 0;
   if(w<6)return 1;
@@ -2086,44 +2379,66 @@ function musStage(w){
   if(w<40)return 4;
   return 5;
 }
+/* one sixteenth of the track, at time at */
+function swStep(a,B,st,at,sd,S){
+  var bar=Math.floor(st/16)%8,s=st%16,C=SW_CH[bar],i,L;
+  if(s===0)swPad(a,B,at,C.p,sd*16,S===0?0.8:1);
+  if(S===0){if(s===0||s===8)swBass(a,B,at,C.b,sd*7,0.9);}
+  else if(s%2===0)swBass(a,B,at,C.b+(s%4===2?12:0),sd*1.7,1);
+  if(S===0){if(s===0)swKick(a,B,at,0.8);}
+  else if(S<3){if(s===0||s===8)swKick(a,B,at,1);}
+  else if(s%4===0)swKick(a,B,at,1);
+  if(S>=3&&(s===4||s===12))swSnare(a,B,at,1);
+  if(S>=1&&s%4===2)swHat(a,B,at,0.9,S>=5&&s===14);
+  if(S>=5&&s%2===1)swHat(a,B,at,0.45,false);
+  if(S>=2){var ns=[C.p[0]+12,C.p[1]+12,C.p[2]+12,C.p[0]+24];
+    swArp(a,B,at,ns[SW_ARP[s]],sd,1);
+    if(S>=5)swArp(a,B,at,ns[SW_ARP[s]]+12,sd,0.45);}
+  if(S>=4){L=SW_LEAD[bar];for(i=0;i<L.length;i++)if(L[i][0]===s)swLead(a,B,at,L[i][1],L[i][2]*sd,1);}
+  if(S>=3&&bar===0&&s===0&&st>0)swCrash(a,B,at,1);
+  if(S>=5&&bar===7&&s>=12&&s<=14)swTom(a,B,at,[190,150,115][s-12],1);
+}
 function musicTick(){
-  var a=ac(),g=mgain();
-  if(!a||!g||!MUS.playing)return;
-  var beat=60/MUS.bpm/2,S=MUS.stage;
-  while(MUS.nextT<a.currentTime+0.14){
-    var st=MUS.step%32,at=MUS.nextT,bn=BASS[st];
-
-    if(S===0&&st%2===1)bn=0;                       /* half-time bass when calm */
-    mtone(bn,at,beat*0.85,0.075,'square',g);
-
-    if(S>=2)mtone(LEAD[st],at,beat*0.78,0.034,'square',g);
-    if(S>=4&&LEAD[st])mtone(LEAD[st]*2,at,beat*0.45,0.015,'square',g);
-    if(S>=3&&!bn&&BASS[(st+31)%32])
-      mtone(BASS[(st+31)%32]*2,at,beat*0.40,0.030,'square',g);   /* bass fill */
-
-    if(S===0){if(st%8===0)mkick(at,g);}
-    else if(st%4===0)mkick(at,g);
-    if(S>=4&&st%8===6)mkick(at,g);
-
-    if(S>=1&&st%2===1)mhat(at,g,st%8===5);
-    if(S>=5&&st%2===0)mhat(at,g,false);
-
-    if(S>=4&&st%8===4)msnare(at,g);
-    if(S>=5&&st%16===0)mstab(at,g,BASS[st],beat);
-
-    MUS.nextT+=beat;MUS.step++;
+  var a=ac(),B=mbus();
+  if(!a||!B||!MUS.playing)return;
+  var sd=60/MUS.bpm/4;
+  B.dl.delayTime.setTargetAtTime(sd*3,a.currentTime,0.1);
+  while(MUS.nextT<a.currentTime+0.16){
+    swStep(a,B,MUS.step,MUS.nextT,sd,MUS.stage);
+    MUS.nextT+=sd;MUS.step++;
   }
 }
 MUS.start=function(){
-  var a=ac();if(!a)return;mgain();
-  MUS.playing=true;MUS.step=0;MUS.nextT=a.currentTime+0.06;
+  var a=ac();if(!a)return;mbus();syncVol();
+  MUS.playing=true;MUS.step=0;MUS.nextT=a.currentTime+0.08;
   if(!MUS.timer)MUS.timer=setInterval(musicTick,25);
   musicTick();
 };
+/* A pad rings for a whole bar and the reverb for two seconds, so stopping
+   cuts the bus away with a short fade rather than leaving them hanging. The
+   next start builds a fresh one. */
 MUS.stop=function(){
   MUS.playing=false;
   if(MUS.timer){clearInterval(MUS.timer);MUS.timer=null;}
+  if(MBUS){var B=MBUS;MBUS=null;musicGain=null;
+    try{var t=B.c.currentTime;B.out.gain.cancelScheduledValues(t);B.out.gain.setValueAtTime(B.out.gain.value,t);
+      B.out.gain.linearRampToValueAtTime(0,t+0.2);setTimeout(function(){try{B.out.disconnect();}catch(e){}},400);}catch(e){}}
 };
+/* For checking by ear and by meter: the track rendered offline, bars of it
+   at a given stage and tempo, as a WAV in base64. */
+function wavB64(buf){
+  var ch=buf.numberOfChannels,n=buf.length,sr=buf.sampleRate,dv=new DataView(new ArrayBuffer(44+n*ch*2)),i,c,o=44,x,peak=0;
+  function w(p,s){for(var k=0;k<s.length;k++)dv.setUint8(p+k,s.charCodeAt(k));}
+  w(0,'RIFF');dv.setUint32(4,36+n*ch*2,true);w(8,'WAVE');w(12,'fmt ');dv.setUint32(16,16,true);
+  dv.setUint16(20,1,true);dv.setUint16(22,ch,true);dv.setUint32(24,sr,true);dv.setUint32(28,sr*ch*2,true);
+  dv.setUint16(32,ch*2,true);dv.setUint16(34,16,true);w(36,'data');dv.setUint32(40,n*ch*2,true);
+  var D=[];for(c=0;c<ch;c++)D.push(buf.getChannelData(c));
+  for(i=0;i<n;i++)for(c=0;c<ch;c++){x=D[c][i];if(Math.abs(x)>peak)peak=Math.abs(x);
+    x=Math.max(-1,Math.min(1,x));dv.setInt16(o,x<0?x*32768:x*32767,true);o+=2;}
+  var b=new Uint8Array(dv.buffer),s='',CH=0x8000;
+  for(i=0;i<b.length;i+=CH)s+=String.fromCharCode.apply(null,b.subarray(i,i+CH));
+  return {wav:btoa(s),peak:peak};
+}
 /* Sound must never be able to stop the game. Every sound is played in the
    middle of something else - picking a card plays one after the card is
    taken and before the screen closes - so a sound the phone refuses (a
@@ -2137,8 +2452,9 @@ function safeAudio(f){
     catch(e){audioErrs++;audioErrLast=String((e&&e.message)||e);return undefined;}};
 }
 ac=safeAudio(ac);beep=safeAudio(beep);burstNoise=safeAudio(burstNoise);noise=safeAudio(noise);
-mgain=safeAudio(mgain);mtone=safeAudio(mtone);mkick=safeAudio(mkick);mhat=safeAudio(mhat);
-msnare=safeAudio(msnare);mstab=safeAudio(mstab);musicTick=safeAudio(musicTick);syncVol=safeAudio(syncVol);
+stone=safeAudio(stone);snoise=safeAudio(snoise);sgurgle=safeAudio(sgurgle);gore=safeAudio(gore);
+lsHumOn=safeAudio(lsHumOn);lsHumOff=safeAudio(lsHumOff);
+mgain=safeAudio(mgain);mbus=safeAudio(mbus);musicTick=safeAudio(musicTick);syncVol=safeAudio(syncVol);
 MUS.start=safeAudio(MUS.start);MUS.stop=safeAudio(MUS.stop);
 (function(){for(var k in sfx)if(typeof sfx[k]==='function')sfx[k]=safeAudio(sfx[k]);})();
 
@@ -2532,8 +2848,11 @@ function wcard(id){
    mods that have one - a level-up patches the hull instead of being lost. */
 var REPAIR_CARD={id:'repair',name:'HULL REPAIR',kind:'filler'};
 var REPAIR_FRAC=0.3;
+/* V2.201: XP GAIN stops at 1000x. Past that the card and the salvage part
+   stop coming up, the same as a maxed pickup or thruster. */
+var XP_MAX=1000;
 function modMaxed(id){
-  return (id==='pick'&&upPick>=PCT_FULL)||(id==='thrust'&&upThrust>=PCT_FULL)||
+  return (id==='xp'&&upXp>=XP_MAX)||(id==='pick'&&upPick>=PCT_FULL)||(id==='thrust'&&upThrust>=PCT_FULL)||
          (id==='crit'&&upCrit>=PCT_FULL)||(id==='luck'&&upLuck>=LUCK_FULL);
 }
 function cardPool(){
@@ -2622,7 +2941,7 @@ function grantUpgrade(u,r,k,k2){
 function statStep(u,r){
   if(u.kind==='mult'){var v=u.vals[r]/100;
     if(u.id==='fire')upFire+=v;else if(u.id==='dmg')upDmg+=v;
-    else if(u.id==='xp')upXp+=v;
+    else if(u.id==='xp')upXp=Math.min(XP_MAX,upXp+v);
     else if(u.id==='hull'){
       /* the extra hull arrives filled, or the card is a downgrade until
          something happens to heal you */
@@ -2929,7 +3248,7 @@ function stepUp(n){
   wi=n;curw=waveDef(wi);
   conc=openConc(curw.conc);gap=curw.gap*OPEN_GAP;
   mplan=meteorPlan(wi);
-  MUS.bpm=Math.min(190,104+wi*2.2);
+  MUS.bpm=Math.min(146,108+wi*0.8);
   MUS.stage=musStage(wi);
   topUpQueue();
 }
@@ -2948,7 +3267,7 @@ function startWave(n){
   stepT=STEP_SECS;colony=0;colonyArm();
 
   mplan=meteorPlan(wi);mT=mplan?2.2:0;
-  MUS.bpm=Math.min(190,104+wi*2.2);      /* 104 at wave 1, capped at 190 */
+  MUS.bpm=Math.min(146,108+wi*0.8);      /* 108 at wave 1, 146 by wave 48 */
   MUS.stage=musStage(wi);
   /* No wave banner: the run is measured in time survived, not waves cleared,
      so announcing a number nothing else on screen shows would be announcing
@@ -3184,6 +3503,9 @@ function updateWrecks(dt){
   salvW=inside;
   if(!inside||respawnT>0)return;
   inside.prog=Math.min(WRECK_T,inside.prog+dt*salvRate());   /* SALVAGING TOOL */
+  /* the ratchet, every 0.45s of work, climbing as it nears done */
+  inside.tk=(inside.tk||0)+dt;
+  if(inside.tk>=0.45&&inside.prog<WRECK_T){inside.tk=0;sfx.salvTick(inside.prog/WRECK_T);}
   if(inside.prog>=WRECK_T){inside.done=true;salvDone++;salvW=null;openSalvage();}
 }
 /* Three parts, drawn evenly from every stat that a step could still raise,
@@ -3193,7 +3515,7 @@ function salvPool(){
 }
 function openSalvage(){
   salvChoices=shuffle(salvPool()).slice(0,scavN()).map(function(u){return {u:u,r:SALV_R};});
-  state=SALV;salvLock=LVL_LOCK;salvAnim=0;salvT=0;sfx.level();
+  state=SALV;salvLock=LVL_LOCK;salvAnim=0;salvT=0;sfx.salvage();
   burst(ship.x,ship.y,18,'#c9d1db',1.6);
   /* the bot takes whatever it has least of */
   if(autoPlay)applySalvage(botSalvPick(salvChoices),true);
@@ -3371,7 +3693,7 @@ var ITEM_FX={
   /* the extra hull arrives filled, the same as a hull card's */
   rhull:    function(){var was=hpMax();upHull+=0.10;hp+=hpMax()-was;},
   acoil:    function(){upPick=Math.min(PCT_FULL,upPick+15);},
-  datacore: function(){upXp+=0.10;},
+  datacore: function(){upXp=Math.min(XP_MAX,upXp+0.10);},
   hollow:   function(){upCritD+=0.10;},
   /* +5 FP on top of a field, or a 5 FP field of your own - no mod slot,
      the same as a salvaged one */
@@ -3567,7 +3889,8 @@ function drawHoles(){
 function bossRushStart(){if((itemN.bossrush||0)>0)rushT=rushMax=(10+5*(itemN.bossrush-1))*durMul();}
 var rushMax=10;
 /* an item with a max can never be held past it, and is not dealt once it is */
-function itemMaxed(it){return !!(it.max&&(itemN[it.id]||0)>=it.max);}
+function itemMaxed(it){return !!(it.max&&(itemN[it.id]||0)>=it.max)||
+  (it.id==='datacore'&&upXp>=XP_MAX);}   /* nothing left for it to add */
 /* ---- BANISH ----
    Some items stop doing anything after enough copies - a fifth ATTRACTION
    DEVICE pulls the map in no faster than the fourth - and every one of them
@@ -5076,8 +5399,26 @@ function bruteSpawnY(t,sy0){
    ask for a named kind at a named place without keeping a second copy of this
    object's shape - which would have gone stale the first time an alien gained
    a field. */
-function newAlien(t,x,y,spd,afx){
-  var hp=hpOf(t),sh0=(t.shield?t.shield*curw.hp*curseMul():0)+afx.sh;
+/* V2.201: a ceiling on how fast anything travels. Deep in insanity the wave
+   speed, SWIFT and the INSANITY stat all multiply together with nothing
+   stopping them, and by a few hundred waves a mite was crossing the screen
+   in under half a second - you saw where things died, never where they
+   were. Every alien's speed multiplier now stops at SPD_MUL_MAX, which puts
+   the fastest kind (the mite, at full stretch) at about 240 px/s: still
+   under the ship at full thrust, so a maxed thruster can always get away.
+   The kinds keep their differences - a mite is still 1.7x a scout - because
+   it is the multiplier that is capped, not the speed.
+   Whatever is cut off comes back as health, one for one: an alien that
+   would have been 1.5x over the ceiling arrives with 1.5x the health and
+   shield instead. Twice as fast reaches you in half the time; twice the
+   health takes twice as long to kill, so it is roughly the same threat in
+   a form you can actually see. Mites are the exception - one hit kills a
+   mite at any depth, that is what they are for - so they just get capped. */
+var SPD_MUL_MAX=3.0;
+function spdOver(m){return m>SPD_MUL_MAX?m/SPD_MUL_MAX:1;}
+function newAlien(t,x,y,spd,afx,over){
+  var k=(over>1&&!t.flat)?over:1;
+  var hp=hpOf(t)*k,sh0=((t.shield?t.shield*curw.hp*curseMul():0)+afx.sh)*k;
   return {t:t,x:x,y:y,hp:hp,max:hp,fl:0,spd:spd,base:spd,
     sh:sh0,shmax:sh0,
     quiet:0,ph:0,solid:true,
@@ -5105,7 +5446,8 @@ function spawnAlien(force){
   /* Flush against the underside of the HUD rather than above the canvas: an
      alien that has not reached the playfield yet is completely behind the bar,
      so there is nothing to see and nothing to shoot until it emerges. */
-  var afx=rollAffixes(t),spd=t.spd*curw.spd*afx.swift*(1+0.35*curse());
+  var afx=rollAffixes(t),sm=curw.spd*afx.swift*(1+0.35*curse()),
+      spd=t.spd*Math.min(SPD_MUL_MAX,sm);
   queue.splice(qi,1);
   /* There are no lanes and no top of the screen. They come in just beyond
      the edge of what you can see, anywhere around you, weighted by how long
@@ -5149,7 +5491,7 @@ function spawnAlien(force){
     if(mind>bestD){bestD=mind;best={x:ox+ex,y:oy+ey};}
     if(mind>90)break;                 /* far enough from everything: take it */
   }
-  aliens.push(newAlien(t,best.x,best.y,spd,afx));
+  aliens.push(newAlien(t,best.x,best.y,spd,afx,spdOver(sm)));
   if(t.boss)sfx.bossIn();        /* only once it is really on screen */
   return true;
 }
@@ -5368,6 +5710,11 @@ function addDmgNum(cx,cy,v,crit,halfW){
 }
 /* Small, bright, and coloured by what it is worth, so a brute's drop reads
    as worth crossing the field for and a scout's does not. */
+/* V2.200: green, blue, pink, gold from least to most. The bands sit on the
+   aliens: scouts and mites green, drones blue, brutes and the mid-size ones
+   pink, colossi, bosses and packed piles gold. */
+var GEM_GREEN='#4dff6a',GEM_BLUE='#4da6ff',GEM_PINK='#ff9ddb',GEM_GOLD='#ffd34d';
+function gemCol(v){return v>=100?GEM_GOLD:(v>=50?GEM_PINK:(v>=20?GEM_BLUE:GEM_GREEN));}
 function drawGems(){
   var i,g,gx,gy,bob,c;
   for(i=0;i<gems.length;i++){
@@ -5376,7 +5723,7 @@ function drawGems(){
     if(Math.abs(g.x-cam.x)>W/2+4||Math.abs(g.y-cam.y)>H/2+4)continue;
     gx=Math.round(g.x);gy=Math.round(g.y);
     bob=Math.sin(g.t*4)>0?0:1;
-    c=g.v>=40?'#ff9ddb':(g.v>=18?'#ffd34d':(g.v>=8?'#c86bff':C_XP));
+    c=gemCol(g.v);
     ctx.fillStyle=c;
     ctx.fillRect(gx-1,gy-2+bob,2,4);ctx.fillRect(gx-2,gy-1+bob,4,2);
     ctx.fillStyle='#ffffff';ctx.fillRect(gx-1,gy-1+bob,1,1);
@@ -5471,11 +5818,22 @@ function drawShocks(){
 }
 
 /* ================= particles ================= */
-function burst(x,y,n,col,pow){
+/* V2.199: the pieces fly out every way from where they started, slow as
+   they go (PART_DRAG) and fade out over their own life - they used to fall
+   down the screen, which was the old scrolling game showing through. chunk
+   is the share of them that are 2px rather than 1px: an alien coming apart
+   throws real bits. */
+var PART_DRAG=3.2;
+function burst(x,y,n,col,pow,chunk){
   for(var i=0;i<n;i++){
-    var a=Math.random()*Math.PI*2,s=(0.3+Math.random())*pow;
-    parts.push({x:x,y:y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:0.3+Math.random()*0.45,max:0.75,c:col});
+    var a=Math.random()*Math.PI*2,s=(0.3+Math.random())*pow,L=0.35+Math.random()*0.5;
+    parts.push({x:x,y:y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:L,max:L,c:col,
+                s:(chunk&&Math.random()<chunk)?2:1});
   }
+}
+function partStep(pt,dt){
+  var k=Math.exp(-PART_DRAG*dt);
+  pt.x+=pt.vx*60*dt;pt.y+=pt.vy*60*dt;pt.vx*=k;pt.vy*=k;
 }
 
 /* ================= players and the leaderboard ================= */
@@ -6712,7 +7070,7 @@ function pctTxt(m){return Math.round((m-1)*100)+'%';}
 /* what a weapon card says under its name: what the gun does, in a line */
 var WCARD_LINE={shotgun:'SHORT CONE WHERE YOU FLY',missile:'HOMING, BLASTS AN AREA',
                 sniper:'TOUGHEST TARGET, HITS HARD',mg:'CLOSEST TARGET, FAST',
-                laser:'BEAM ON TOUGHEST TARGET',pillar:'ORBITING RODS THAT RAM',gas:'RED CLOUD BEHIND YOU'};
+                laser:'BEAM ON CLOSEST ALIEN',pillar:'ORBITING RODS THAT RAM',gas:'RED CLOUD BEHIND YOU'};
 /* What one gun has now and what this card takes it to: the mods and its
    own upgrades together, because that is the number it fires with. */
 function wupDetail(id,k,r){
@@ -6724,8 +7082,8 @@ function wupDetail(id,k,r){
   if(k==='dmg')return wDmg(id).toFixed(2)+'x \u2192 '+(wDmg(id)+v/100).toFixed(2)+'x';
   if(k==='crit')return wCrit(id)+'% \u2192 '+Math.min(PCT_FULL,wCrit(id)+v)+'%';
   if(k==='critd')return wCritD(id).toFixed(2)+'x \u2192 '+(wCritD(id)+v/100).toFixed(2)+'x';
-  if(k==='size')return pctTxt(wSize(id))+' \u2192 '+pctTxt(wSize(id)+v/100);
-  if(k==='dur')return pctTxt(wDur(id))+' \u2192 '+pctTxt(wDur(id)+v/100);
+  if(k==='size')return wSize(id).toFixed(2)+'x \u2192 '+(wSize(id)+v/100).toFixed(2)+'x';
+  if(k==='dur')return wDur(id).toFixed(2)+'x \u2192 '+(wDur(id)+v/100).toFixed(2)+'x';
   return wPierce(id)+' \u2192 '+(wPierce(id)+v)+'  ALIENS';
 }
 function cardDetail(c){
@@ -6739,7 +7097,7 @@ function cardDetail(c){
   if(u.id==='luck')return upLuck+'% \u2192 '+Math.min(LUCK_FULL,upLuck+v)+'%';
   if(u.id==='crit')return upCrit+'% \u2192 '+Math.min(PCT_FULL,upCrit+v)+'%';
   if(u.id==='critd')return upCritD.toFixed(2)+'x \u2192 '+(upCritD+v/100).toFixed(2)+'x';
-  if(u.id==='xp')   return upXp.toFixed(2)+'x \u2192 '+(upXp+v/100).toFixed(2)+'x';
+  if(u.id==='xp')   return upXp.toFixed(2)+'x \u2192 '+Math.min(XP_MAX,upXp+v/100).toFixed(2)+'x';
   if(u.id==='pick')return upPick+'% \u2192 '+Math.min(PCT_FULL,upPick+v)+'%';
   if(u.id==='thrust'){
     var t2=Math.min(PCT_FULL,upThrust+v);
@@ -6752,9 +7110,10 @@ function cardDetail(c){
      names the pool you get rather than a percentage of nothing. */
   if(u.id==='curse')return upCurse+'% \u2192 '+(upCurse+v)+'%';
   if(u.id==='pierce')return upPierce+' \u2192 '+(upPierce+v)+'  ALIENS';
-  if(u.id==='surge')return (surgeChance()*100).toFixed(2)+'% \u2192 '+(surgeChance()*(1+v/100)*100).toFixed(2)+'%';
-  if(u.id==='size')return pctTxt(upSize)+' \u2192 '+pctTxt(upSize+v/100);
-  if(u.id==='dur')return pctTxt(upDur)+' \u2192 '+pctTxt(upDur+v/100);
+  /* the multiplier, as the stats page shows it, not the chance itself */
+  if(u.id==='surge')return surgeMul().toFixed(2)+'x \u2192 '+(surgeMul()*(1+v/100)).toFixed(2)+'x';
+  if(u.id==='size')return upSize.toFixed(2)+'x \u2192 '+(upSize+v/100).toFixed(2)+'x';
+  if(u.id==='dur')return upDur.toFixed(2)+'x \u2192 '+(upDur+v/100).toFixed(2)+'x';
   if(u.id==='frame')return upFrame>0
     ? Math.round(thornDmg())+' \u2192 '+Math.round(FRAME_BASE*(upFrame+v/100)*upDmg)+' DMG'
     : '0 \u2192 '+Math.round(FRAME_BASE*upDmg)+' DMG';
@@ -6774,7 +7133,9 @@ function inRect(r,x,y){return x>=r.x&&x<=r.x+r.w&&y>=r.y&&y<=r.y+r.h;}
    following the finger. A new centre takes lifting and putting it down
    again. Lift it and the stick goes and the ship coasts. Only fingers: the
    mouse is for the buttons and the keys fly. */
-var STICK_R=26,STICK_DEAD=5;
+/* V2.196: half as big again (26 and 9) - easier to see where your thumb
+   is and which way it is pushing */
+var STICK_R=39,STICK_DEAD=6,STICK_KR=13;
 var stick={on:false,id:null,bx:0,by:0,kx:0,ky:0};
 function gxy(t){
   var r=cv.getBoundingClientRect();
@@ -6826,18 +7187,18 @@ function drawStick(){
   if(state!==PLAY){stick.on=false;return;}
   if(!stick.on)return;
   if(!STICK_RING){STICK_RING=pixCircle(STICK_R,false,'#9fd8ff');
-                  STICK_KNOB=pixCircle(9,true,'#d6efff','#4fa3ff');}
+                  STICK_KNOB=pixCircle(STICK_KR,true,'#d6efff','#4fa3ff');}
   var a=ctx.globalAlpha;
   ctx.globalAlpha=a*0.45;
   ctx.drawImage(STICK_RING,Math.round(stick.bx)-STICK_R,Math.round(stick.by)-STICK_R);
   ctx.globalAlpha=a*0.12;
-  ctx.drawImage(STICK_KNOB,0,0,19,19,Math.round(stick.bx)-STICK_R+3,Math.round(stick.by)-STICK_R+3,
+  ctx.drawImage(STICK_KNOB,0,0,STICK_KR*2+1,STICK_KR*2+1,Math.round(stick.bx)-STICK_R+3,Math.round(stick.by)-STICK_R+3,
                 STICK_R*2-5,STICK_R*2-5);
   /* the knob is held to the rim however far the finger goes */
   var dx=stick.kx-stick.bx,dy=stick.ky-stick.by,d=Math.hypot(dx,dy),
       k=d>STICK_R?STICK_R/d:1;
   ctx.globalAlpha=a*0.7;
-  ctx.drawImage(STICK_KNOB,Math.round(stick.bx+dx*k)-9,Math.round(stick.by+dy*k)-9);
+  ctx.drawImage(STICK_KNOB,Math.round(stick.bx+dx*k)-STICK_KR,Math.round(stick.by+dy*k)-STICK_KR);
   ctx.globalAlpha=a;
 }
 function down(e){
@@ -7104,12 +7465,12 @@ function killAlien(a,i){
     for(n=0;n<nsp;n++){
       sx=a.x+(n===0?-a.t.w*0.28:a.t.w*0.28);
       aliens.push({t:mt,x:sx,y:a.y+Math.round(a.t.h/2-mt.h/2),hp:mhp,max:mhp,
-        fl:0,spd:mt.spd*curw.spd,base:mt.spd*curw.spd,sh:0,shmax:0,
+        fl:0,spd:mt.spd*Math.min(SPD_MUL_MAX,curw.spd),base:mt.spd*Math.min(SPD_MUL_MAX,curw.spd),sh:0,shmax:0,
         quiet:0,ph:0,solid:true});
     }
     burst(a.x,cy,14,a.t.col,1.5);
   }
-  if(a.t.boss){burst(a.x,cy,40,a.t.col,2.2);burst(a.x,cy,20,'#ffffff',1.5);
+  if(a.t.boss){burst(a.x,cy,56,a.t.col,3.2,0.5);burst(a.x,cy,24,'#ffffff',2.2,0.3);
     sfx.killBoss();shake=Math.max(shake,6);bossBounty();bossRushStart();bossKills++;
     /* the tenth dead opens insanity, there and then */
     if(bossesDown()&&wi<MAXWAVE)openInsanity();
@@ -7117,9 +7478,9 @@ function killAlien(a,i){
     var nk=unlockNext();
     if(nk){banner=(TYPES[nk]&&TYPES[nk].nm?TYPES[nk].nm:nk.toUpperCase())+' INBOUND';
            bannerT=2.4;bannerCol='';}}
-  else if(a.t.w>=34){burst(a.x,cy,24,a.t.col,1.8);sfx.killBrute();shake=Math.max(shake,3);}
-  else if(a.t.w>=24){burst(a.x,cy,15,a.t.col,1.3);sfx.killDrone();}
-  else{burst(a.x,cy,10,a.t.col,1.3);sfx.killScout();}
+  else if(a.t.w>=34){burst(a.x,cy,30,a.t.col,2.6,0.45);sfx.killBrute();shake=Math.max(shake,3);}
+  else if(a.t.w>=24){burst(a.x,cy,20,a.t.col,2.1,0.35);sfx.killDrone();}
+  else{burst(a.x,cy,14,a.t.col,1.8,0.25);sfx.killScout();}
   aliens.splice(i,1);
 }
 /* Beating a boss repairs the hull to full, whatever it was at and however
@@ -7732,7 +8093,7 @@ var WEAPONS={
            lines:['ON THE BACK. VERY SLOW. AIMS','AT THE TOUGHEST TARGET ON','SCREEN. HITS HARDER THAN ANY.']},
   /* neon green, asked for by name; overheated it glows orange */
   laser:  {id:'laser',  name:'LASER',           short:'LASER',   col:'#39ff14',
-           lines:['IN FRONT OF THE TURRET. BEAMS','THE TOUGHEST TARGET, HARDER','THE LONGER IT HOLDS. OVERHEATS.']},
+           lines:['IN FRONT OF THE TURRET. BEAMS','THE CLOSEST ALIEN, HARDER THE','LONGER IT HOLDS. OVERHEATS.']},
   /* steel, like the rods themselves */
   pillar: {id:'pillar', name:'ORBITAL PILLAR',  short:'PILLARS', col:'#a9c1dd',
            lines:['METAL RODS CIRCLE YOUR SHIP.','EACH RAMS AN ALIEN, KNOCKS IT','BACK, BREAKS, THEN REBUILDS.']},
@@ -7846,8 +8207,8 @@ var MS_GAP=1.4,MS_DMG=5,MS_BLAST=40,MS_DROP=0.24,MS_SPD=Math.round(320*VS),
     MS_ACC=900,MS_TURN=5.5,MS_LIFE=3.2;
 var SN_GAP=2.5,SN_DMG=30,SN_SPD=Math.round(820*VS),SN_TURN=7,SN_READY=0.035;
 /* ---- the laser ----
-   One solid beam, on the toughest thing on screen, held there until it is
-   dead. It fires LS_HEAT seconds, overheats, and cools LS_COOL before it
+   One solid beam, on the closest thing on screen (V2.197; it was the
+   toughest), held there until it is dead. It fires LS_HEAT seconds, overheats, and cools LS_COOL before it
    can fire again; it also cools while there is nothing on screen to aim at.
    Damage lands in LS_TICK slices so each slice rolls its own crit, and the
    numbers are summed and shown every LS_NUM so a beam does not print ten a
@@ -7999,7 +8360,7 @@ function plPos(P,p){var an=P.rot+p.o;return {x:ship.x+Math.cos(an)*P.r,y:ship.y+
 function firePillars(dt){
   var P=wpn.pillar,mx=plMax(),TAU=Math.PI*2,i,j,n,p,q,a,sx=0,sy=0,ph,tg;
   P.rot=(P.rot+PL_SPIN*dt)%TAU;
-  for(i=P.rb.length-1;i>=0;i--){P.rb[i]-=dt;if(P.rb[i]<=0){P.rb.splice(i,1);plAdd(P);}}
+  for(i=P.rb.length-1;i>=0;i--){P.rb[i]-=dt;if(P.rb[i]<=0){P.rb.splice(i,1);plAdd(P);sfx.plBuild();}}
   /* more of them (a card, Rage): they arrive built */
   while(P.ps.length+P.rb.length<mx)plAdd(P);
   while(P.ps.length+P.rb.length>mx){if(P.rb.length)P.rb.pop();else P.ps.pop();}
@@ -8189,7 +8550,7 @@ function fireLaser(dt){
   if(t&&(aliens.indexOf(t)<0||t.hp<=0||!t.solid||!onScreenA(t))){lsFlush(t);t=L.tg=null;}
   if(t){clear=losClear(t.x,t.y+t.t.h/2);
     if(!clear){L.lose+=dt;if(L.lose>LS_LOSE){lsFlush(t);t=L.tg=null;}}else L.lose=0;}
-  if(!t){t=L.tg=pickToughest();L.lose=0;L.ramp=0;clear=t?losClear(t.x,t.y+t.t.h/2):false;}
+  if(!t){t=L.tg=pickClosest(true);L.lose=0;L.ramp=0;clear=t?losClear(t.x,t.y+t.t.h/2):false;}
   /* the turret turns onto it */
   want=t?Math.atan2((t.y+t.t.h/2)-m.y,t.x-m.x):headDrawn();
   d=angDiff(want,L.aim);st=LS_TURN*dt;
@@ -8200,7 +8561,7 @@ function fireLaser(dt){
     L.smokeT-=dt;
     if(L.smokeT<=0){L.smokeT=0.09;var sa=lsAimDrawn(),tx=m.x+Math.cos(sa)*LS_TIP,ty=m.y+Math.sin(sa)*LS_TIP;
       L.puffs.push({x:tx,y:ty,vx:(Math.random()-0.5)*10+vel.x*0.8,vy:-10-Math.random()*8+vel.y*0.8,t:0});}
-    if(L.heat<=0){L.heat=0;L.over=false;}
+    if(L.heat<=0){L.heat=0;L.over=false;sfx.lsReady();}
   }else{
     L.on=!!(t&&clear&&Math.abs(angDiff(want,L.aim))<LS_READY);
     if(L.on){
@@ -8219,6 +8580,7 @@ function fireLaser(dt){
       if(was)lsFlush(t);
     }
   }
+  if(L.on)lsHumOn(L.ramp);else lsHumOff();
 }
 function onScreenA(a){
   return Math.abs(a.x-cam.x)<=W/2+a.t.w/2&&Math.abs(a.y+a.t.h/2-cam.y)<=H/2+a.t.h/2;
@@ -8307,7 +8669,7 @@ function fireWeapons(dt){
       else M.t=0;
     }
   }
-  /* ---- laser: holds a beam on the toughest target, then cools ---- */
+  /* ---- laser: holds a beam on the closest target, then cools ---- */
   if(hasW('laser')){fireLaser(dt);lsGhosts(dt);}
   /* ---- orbital pillars: ram whatever they meet, break, rebuild ---- */
   if(hasW('pillar'))firePillars(dt);
@@ -8738,7 +9100,7 @@ function update(dt){
     respawnT-=dt;
     for(var rp=parts.length-1;rp>=0;rp--){
       var rq=parts[rp];
-      rq.x+=rq.vx*60*dt;rq.y+=rq.vy*60*dt;rq.vy+=28*dt;
+      partStep(rq,dt);
       rq.life-=dt;if(rq.life<=0)parts.splice(rp,1);
     }
     return;
@@ -9096,7 +9458,7 @@ function update(dt){
          seconds. A sound and three sparks for every one of them took the
          frame from 16 ms to about 2 s, so pickups share one sound per 50 ms
          and only the first few in a frame throw sparks. */
-      if(gemFx<6){burst(gm.x,gm.y,3,C_XP,0.6);gemFx++;}
+      if(gemFx<6){burst(gm.x,gm.y,3,gemCol(gm.v),0.6);gemFx++;}
       if(gameT-gemSndT>=0.05){gemSndT=gameT;sfx.pick&&sfx.pick();}
     }
   }
@@ -9110,7 +9472,7 @@ function update(dt){
   /* ---- particles ---- */
   for(var p=parts.length-1;p>=0;p--){
     var pt=parts[p];
-    pt.x+=pt.vx*60*dt;pt.y+=pt.vy*60*dt;pt.vy+=28*dt;
+    partStep(pt,dt);
     pt.life-=dt;if(pt.life<=0)parts.splice(p,1);
   }
   for(var sk=shocks.length-1;sk>=0;sk--){
@@ -10593,8 +10955,8 @@ function statList(){
           /* a multiplier on the starting chance, not the chance itself: what
              OVERSURGE and the SURGE DROP CHANCE parts have made of it */
           ['SURGE DROP CHANCE',surgeMul().toFixed(2)+'x',  C_SURGE, surgeMul()>1],
-          ['SIZE',           pctTxt(upSize),                C_SIZE,  upSize>1],
-          ['DURATION',       pctTxt(upDur),                 C_DUR,   upDur>1]];
+          ['SIZE',           upSize.toFixed(2)+'x',         C_SIZE,  upSize>1],
+          ['DURATION',       upDur.toFixed(2)+'x',          C_DUR,   upDur>1]];
 }
 /* drawStatGrid lived here: six stat cells, three across and two down, drawn
    on the pause screen and again above the level-up cards. Both now leave the
@@ -10761,7 +11123,7 @@ function loBoxRect(pane,i){
 }
 var MOD_SHORT={fire:'FIRE',dmg:'DAMAGE',luck:'LUCK',crit:'CRIT',critd:'CRIT DMG',xp:'XP GAIN',
                pick:'PICKUP',thrust:'THRUSTER',hull:'HULL',field:'FIELD',
-               curse:'INSANITY',frame:'FRAME',pierce:'PIERCE'};
+               curse:'INSANITY',frame:'FRAME',pierce:'PIERCE',size:'SIZE'};
 function modValue(id){
   if(id==='fire')return pctTxt(upFire);
   if(id==='dmg')return upDmg.toFixed(2)+'X';
@@ -10776,6 +11138,7 @@ function modValue(id){
   if(id==='curse')return '+'+upCurse+'%';
   if(id==='frame')return Math.round(thornDmg())+' DMG';
   if(id==='pierce')return '+'+upPierce;
+  if(id==='size')return upSize.toFixed(2)+'X';
   return '';
 }
 /* Each weapon's icon in profile, in game pixels around a centre: drawn from
@@ -10888,8 +11251,8 @@ function wTipRows(id){
   /* the pillars' fire rate IS their count, so that row says so */
   if(id==='pillar'){o[0]=['PILLARS',String(plMax()),PL_COL];o.push(['REBUILD',PL_REBUILD.toFixed(1)+'S','#9fb4cf']);}
   if(id==='gas'){o.push(['RELEASE',gsGap().toFixed(2)+'S',GS_COL]);o.push(['LINGERS',(GS_LIFE*wDur('gas')).toFixed(1)+'S','#9fb4cf']);}
-  if(WSIZE_ON[id])o.push(['SIZE',pctTxt(wSize(id)),C_SIZE]);
-  if(WDUR_ON[id])o.push(['DURATION',pctTxt(wDur(id)),C_DUR]);
+  if(WSIZE_ON[id])o.push(['SIZE',wSize(id).toFixed(2)+'X',C_SIZE]);
+  if(WDUR_ON[id])o.push(['DURATION',wDur(id).toFixed(2)+'X',C_DUR]);
   return o;
 }
 /* Over the MODS pane, right-aligned to the column: that is the one place
@@ -12589,7 +12952,7 @@ function render(){
     for(var p=0;p<parts.length;p++){
       var pt=parts[p];
       ctx.globalAlpha=Math.max(0,Math.min(1,pt.life/pt.max));
-      ctx.fillStyle=pt.c;ctx.fillRect(Math.round(pt.x),Math.round(pt.y),1,1);
+      ctx.fillStyle=pt.c;ctx.fillRect(Math.round(pt.x),Math.round(pt.y),pt.s||1,pt.s||1);
     }
     ctx.globalAlpha=1;
     drawHoles();drawMissiles();drawBlasts();drawSnWaves();drawLaser();drawPillars();drawPlateRings();
@@ -12844,6 +13207,7 @@ function frame(now){
   catch(e){frameErrs++;if(frameErrs<=5)setTimeout(function(){throw e;},0);}
 }
 function frameBody(now){
+  if(lsHum&&(state!==PLAY||!hasW('laser')||!wpn.laser.on))lsHumOff();
   var dt=(now-last)/1000;last=now;
   if(dt>0.05)dt=0.05;
   if(TRT>0)TRT=Math.max(0,TRT-dt);
@@ -12979,7 +13343,18 @@ window.__E={s:function(){return{state:state,PLAY:PLAY,wi:wi,level:level,secs:run
   gemSum:function(){var v=0,c=0,i;for(i=0;i<gems.length;i++){v+=gems[i].v;c+=gems[i].c||1;}return {n:gems.length,v:v,c:c,seen:gemsSeen,got:gemsGot,salv:salvShown()};},
   gemInfo:function(){var far=0,i;for(i=0;i<gems.length;i++)if(Math.hypot(gems[i].x-ship.x,gems[i].y-ship.y)>pickR())far++;
     return {n:gems.length,far:far,pickR:pickR(),xp:xp,lvl:level};},
+  dropGemAt:function(dx,dy,v){dropGem(ship.x+dx,ship.y+dy,v);return gems.length;},
+  gemCol:function(v){return gemCol(v);},
   dropGemsAround:function(n,d){for(var i=0;i<n;i++){var a=i/n*Math.PI*2;dropGem(ship.x+Math.cos(a)*d,ship.y+Math.sin(a)*d,1);}return gems.length;},
+  aliensRaw:function(){return aliens;},
+  setXpGain:function(v){upXp=v;return upXp;},
+  capTest:function(wave,cur,k,n){var i,o={n:0,maxSpd:0,minSpd:1e9,maxHpk:0,swiftN:0},sv=[upCurse,wi,curw],a,b;
+    upCurse=cur;wi=wave-1;curw=waveDef(wi);
+    for(i=0;i<n;i++){queue=[k];b=aliens.length;spawnAlien(true);if(aliens.length>b){a=aliens.pop();o.n++;
+      o.maxSpd=Math.max(o.maxSpd,a.spd);o.minSpd=Math.min(o.minSpd,a.spd);o.maxHpk=Math.max(o.maxHpk,a.max/hpOf(a.t));
+      if(a.afx&&a.afx.indexOf(1)>=0)o.swiftN++;}}
+    o.waveSpd=+curw.spd.toFixed(3);upCurse=sv[0];wi=sv[1];curw=sv[2];queue=[];
+    o.maxSpd=+o.maxSpd.toFixed(1);o.minSpd=+o.minSpd.toFixed(1);o.maxHpk=+o.maxHpk.toFixed(2);return o;},
   giveItem:function(id,k){for(var q=0;q<(k||1);q++)gainItem(itemById(id));return itemN[id];},
   hitBoss:function(dv){for(var i=0;i<aliens.length;i++)if(aliens[i].t.boss){var h0=aliens[i].hp+aliens[i].sh;applyHit(aliens[i],dv);
     return +(h0-aliens[i].hp-aliens[i].sh).toFixed(3);}return null;},
@@ -13083,6 +13458,17 @@ window.__E={s:function(){return{state:state,PLAY:PLAY,wi:wi,level:level,secs:run
       stats:wStats('pillar'),pierce:wPierce('pillar'),tip:wTipRows('pillar').map(function(r){return r[0]+' '+r[1];})};},
   lscool:function(){return {cool:lsCool(),fire:wFire('laser')};},
   dmgSum:function(){return dmgSum;},
+  renderMusic:function(secs,stage,bpm){
+    var sr=44100,off=new OfflineAudioContext(2,Math.round(sr*secs),sr),B=mbusBuild(off),sd=60/(bpm||108)/4,st=0,t=0.05;
+    B.out.gain.value=MUS_LV;B.dl.delayTime.value=sd*3;
+    while(t<secs-0.1){swStep(off,B,st,t,sd,stage);t+=sd;st++;}
+    return off.startRendering().then(function(buf){return wavB64(buf);});},
+  renderSfx:function(name,secs,arg){
+    var sr=44100,off=new OfflineAudioContext(2,Math.round(sr*secs),sr),keep=AC;
+    AC=off;var keepT=gameT;gameT+=100;
+    try{if(name==='humOn'){lsHumOn(0.2);setTimeout(function(){},0);}else sfx[name](arg);}finally{AC=keep;gameT=keepT;}
+    lsHum=null;
+    return off.startRendering().then(function(buf){return wavB64(buf);});},
   lsGhosts:function(off){if(off!==undefined)lsGhostOff=!!off;return wpn.laser.ghosts.length;},
   gas:function(){var G=wpn.gas;return {next:+G.t.toFixed(2),gap:+gsGap().toFixed(3),hits:gsHits,dealt:Math.round(gsDealt),
     clouds:G.clouds.map(function(c){return {x:Math.round(c.x-ship.x),y:Math.round(c.y-ship.y),t:+c.t.toFixed(2),r:+gsR(c).toFixed(1),a:+gsAlpha(c).toFixed(2),life:+c.life.toFixed(2),s:c.s};}),
